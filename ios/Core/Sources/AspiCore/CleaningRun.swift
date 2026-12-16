@@ -1,0 +1,119 @@
+import Foundation
+
+/// Un essai complet : calage de l'embout, trace, interruptions et bilan. Sans ARKit, pour pouvoir être testé.
+public struct CleaningRun {
+    public enum Pause: Equatable {
+        case tracking(String), nozzle, jump
+        public var text: String {
+            switch self {
+            case .tracking(let why): return "position perdue (\(why))"
+            case .nozzle: return "embout non reconnu"
+            case .jump: return "saut de position"
+            }
+        }
+    }
+    public struct Event { public let at: Double; public let pause: Pause; public var duration: Double; public var recovered: Bool }
+    public struct Nozzle { public var at: V3; public var dx, dz: Double }
+
+    public static let maxSpeed = 4.0, holdTime = 1.5
+    public private(set) var trail = Trail()
+    public private(set) var nozzle: Nozzle?
+    public private(set) var width = 0.0
+    public private(set) var running = false
+    public private(set) var time = 0.0, distance = 0.0, seen = 0.0, paused = 0.0
+    public private(set) var events: [Event] = []
+    public private(set) var heights: (Double, Double)?
+    public private(set) var pause: Pause?
+    public private(set) var tracked = false
+    private var tracker: NozzleTracker?
+    private var half = Pt(0, 0), scale = 1.0, unseen = 0.0, previous: V3?, last: Double?, smooth: Pt?
+    public init() {}
+
+    public enum Calibration: Equatable { case ok(width: Double), wrongSize(width: Double), notFloor, unreadable }
+
+    /// Les deux bouts de l'embout touchés à l'écran.
+    public mutating func calibrate(_ a: Pt, _ b: Pt, image: SmallImage, pose: Pose, lens: Lens, floorY: Double) -> Calibration {
+        guard let p = lens.floorHit(a, pose, floorY: floorY), let q = lens.floorHit(b, pose, floorY: floorY) else { return .notFloor }
+        let w = p.flat(to: q)
+        guard w > 0.10, w < 0.60 else { return .wrongSize(width: w) }
+        let mid = Pt((a.u + b.u) / 2, (a.v + b.v) / 2); half = Pt((b.u - a.u) / 2, (b.v - a.v) / 2)
+        guard let t = NozzleTracker(image: image, center: mid, half: half) else { return .unreadable }
+        tracker = t; width = w; scale = 1; unseen = 0; smooth = mid; tracked = true
+        locate(pose, lens, floorY)
+        return .ok(width: w)
+    }
+    public mutating func clearNozzle() { tracker = nil; nozzle = nil; smooth = nil; tracked = false }
+
+    public mutating func start() {
+        trail = Trail(); time = 0; distance = 0; seen = 0; paused = 0; events = []; heights = nil; previous = nil; pause = nil; running = true
+    }
+    public mutating func stop() { running = false }
+
+    /// L'embout est toujours ramené au sol : lever ou incliner le téléphone ne coupe plus la trace.
+    private mutating func locate(_ pose: Pose, _ lens: Lens, _ floorY: Double) {
+        guard let t = tracker, let c = smooth, let at = lens.floorHit(c, pose, floorY: floorY) else { return }
+        let k = cos(t.angle) * scale, s = sin(t.angle) * scale, h = Pt(half.u * k - half.v * s, half.u * s + half.v * k)
+        guard let a = lens.floorHit(Pt(c.u - h.u, c.v - h.v), pose, floorY: floorY), let b = lens.floorHit(Pt(c.u + h.u, c.v + h.v), pose, floorY: floorY) else { return }
+        let w = max(0.01, a.flat(to: b))
+        if tracked { scale = min(2.5, max(0.4, scale * (1 + 0.2 * (width / w - 1)))) }
+        nozzle = Nozzle(at: at, dx: (b.x - a.x) / w, dz: (b.z - a.z) / w)
+    }
+
+    /// À chaque image. `image` peut manquer quand on saute une image sur deux ; `trouble` : raison donnée par ARKit, nil si tout va bien.
+    /// `origin` : position actuelle du repère de départ, qu'ARKit peut affiner en cours de route.
+    public mutating func frame(now: Double, pose: Pose, lens: Lens, floorY: Double, origin: V3, image: SmallImage?, trouble: String?) {
+        let dt = last.map { min(0.25, max(0, now - $0)) } ?? 0; last = now
+        if let im = image, tracker != nil {
+            tracker!.update(im, scale: scale); tracked = tracker!.ok
+            if tracked {
+                let c = tracker!.center
+                if let s = smooth, s.distance(to: c) < 4 { smooth = Pt(s.u + (c.u - s.u) * 0.6, s.v + (c.v - s.v) * 0.6) } else { smooth = c }
+            }
+        }
+        unseen = tracked ? 0 : unseen + dt
+        if trouble == nil { locate(pose, lens, floorY) }
+        guard running, let n = nozzle else { return }
+        time += dt; if tracked { seen += dt }
+        let height = pose.p.y - floorY
+        if trouble == nil { heights = heights.map { (min($0.0, height), max($0.1, height)) } ?? (height, height) }
+
+        let here = n.at - origin
+        var why: Pause?
+        if let t = trouble { why = .tracking(t) }
+        else if unseen > Self.holdTime { why = .nozzle }
+        else if let p = previous, dt > 0, p.flat(to: here) > 0.15, p.flat(to: here) / dt > Self.maxSpeed { why = .jump }
+
+        if let w = why {
+            paused += dt
+            if pause == w, !events.isEmpty { events[events.count - 1].duration += dt }
+            else { events.append(Event(at: time, pause: w, duration: dt, recovered: false)) }
+            previous = w == .jump ? here : nil
+        } else {
+            if pause != nil, !events.isEmpty { events[events.count - 1].recovered = true }
+            let from = previous ?? here
+            trail.paint(from: from, to: here, dx: n.dx, dz: n.dz, width: width); distance += from.flat(to: here); previous = here
+        }
+        pause = why
+    }
+
+    public struct Report { public let rows: [(String, String)]; public let pauses: [String]
+        public func text(verdict: String, device: String) -> String {
+            (["Aspi Arcade, essai de l'appli iPhone"] + rows.map { "\($0.0) : \($0.1)" } + pauses + ["Trace collée au sol : \(verdict)", device]).joined(separator: "\n")
+        }
+    }
+    /// `back` : l'aspirateur a été remis contre le repère de départ.
+    public func report(back: Bool, origin: V3) -> Report {
+        func f(_ v: Double, _ d: Int) -> String { String(format: "%.\(d)f", v).replacingOccurrences(of: ".", with: ",") }
+        func clock(_ s: Double) -> String { String(format: "%d:%02d", Int(s) / 60, Int(s) % 60) }
+        let t = max(0.1, time), valid = back && pause == nil && tracked
+        let gap = valid ? nozzle.map { $0.at.flat(to: origin) * 100 } : nil
+        let rows = [("Durée", clock(time)), ("Surface aspirée", f(trail.area, 1) + " m²"), ("Distance parcourue", f(distance, 0) + " m"),
+            ("Écart au retour sur le repère", gap.map { f($0, 0) + " cm" } ?? (back ? "non mesuré, embout ou position perdus" : "non mesuré")),
+            ("Trace interrompue", f(paused / t * 100, 0) + " % du temps"), ("Embout bien suivi", f(seen / t * 100, 0) + " %"),
+            ("Largeur de l'embout", f(width * 100, 0) + " cm"), ("Hauteur du téléphone", heights.map { "\(f($0.0 * 100, 0)) à \(f($0.1 * 100, 0)) cm" } ?? "inconnue")]
+        var list = events.prefix(10).enumerated().map { i, e in "Arrêt \(i + 1) à \(clock(e.at)) : \(e.pause.text), " + (e.recovered ? "repris après \(f(e.duration, 1)) s" : "sans reprise") }
+        if events.count > 10 { list.append("Et \(events.count - 10) autres arrêts") }
+        if trail.overflow { list.append("Zone trop grande : seuls les 16 m autour du repère sont retenus") }
+        return Report(rows: rows, pauses: list)
+    }
+}

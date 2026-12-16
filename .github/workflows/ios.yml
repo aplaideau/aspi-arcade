@@ -1,0 +1,14 @@
+name: Appli iPhone
+on:
+  push: { paths: ['ios/**', '.github/workflows/ios.yml'] }
+  workflow_dispatch:
+permissions: { contents: write }
+concurrency: { group: ios, cancel-in-progress: true }
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tests de la logique
+        run: cd ios/Core && swift test -c release -Xswiftc -enable-testing 2>&1 | tee /tmp/tests.txt | tail -60; exit ${PIPESTATUS[0]}

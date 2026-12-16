@@ -1,0 +1,88 @@
+import XCTest
+@testable import AspiCore
+
+/// Scène calculée : sol veiné, embout noir posé dessus, téléphone tenu à la main. Positions exactes connues.
+struct Scene {
+    static let W = 160, H = 120
+    let lens = Lens(fx: 120, fy: 120, cx: 80, cy: 60)
+    static func hash(_ x: Int, _ y: Int) -> Double { var h = UInt32(truncatingIfNeeded: x &* 374761393 &+ y &* 668265263); h = (h ^ (h >> 13)) &* 1274126177; return Double((h ^ (h >> 16)) & 1023) / 1023 }
+    static func noise(_ x: Double, _ y: Double) -> Double {
+        let i = Int(floor(x)), j = Int(floor(y)), a = x - floor(x), b = y - floor(y)
+        return (hash(i, j) * (1 - a) + hash(i + 1, j) * a) * (1 - b) + (hash(i, j + 1) * (1 - a) + hash(i + 1, j + 1) * a) * b
+    }
+    static func pose(yaw: Double, pitch: Double, roll: Double, at p: V3) -> Pose {
+        let cy = cos(yaw), sy = sin(yaw), cp = cos(pitch), sp = sin(pitch), cr = cos(roll), sr = sin(roll)
+        let r = V3(cy, 0, -sy), f = V3(-sy * cp, -sp, -cy * cp), u = V3(-sy * sp, cp, -cy * sp)
+        return Pose(right: r * cr + u * sr, up: u * cr - r * sr, back: f * -1, p: p)
+    }
+    /// Embout de 25 x 9 cm centré en n, orienté selon yaw.
+    func render(_ c: Pose, nozzle n: V3, yaw: Double, gain: Double, hidden: Bool, frame: Int) -> SmallImage {
+        var px = [UInt8](repeating: 0, count: Self.W * Self.H * 3)
+        for y in 0..<Self.H { for x in 0..<Self.W {
+            var s = (0.0, 0.0, 0.0)
+            for k in 0..<4 {
+                let q = Pt(Double(x) + (k & 1 == 0 ? -0.25 : 0.25), Double(y) + (k < 2 ? -0.25 : 0.25))
+                guard let h = lens.floorHit(q, c, floorY: 0) else { s.0 += 90; s.1 += 128; s.2 += 128; continue }
+                let dx = h.x - n.x, dz = h.z - n.z, a = dx * cos(yaw) - dz * sin(yaw), b = dx * sin(yaw) + dz * cos(yaw)
+                if !hidden, abs(a) < 0.125, abs(b) < 0.045 { s.0 += abs(b + 0.01) < 0.008 ? 120 : 32; s.1 += 127; s.2 += 130 }
+                else if !hidden, abs(a) < 0.018, b > 0, b < 0.5 { s.0 += 45; s.1 += 130; s.2 += 129 }
+                else { s.0 += 150 + 70 * (Self.noise(h.x * 14 + h.z * 9, h.z * 45) - 0.5) + 40 * (Self.noise(h.x * 70, h.z * 70) - 0.5); s.1 += 118; s.2 += 136 }
+            }
+            let i = (y * Self.W + x) * 3, g = (Self.hash(x &+ frame &* 977, y &+ frame &* 131) - 0.5) * 14
+            px[i] = UInt8(max(0, min(255, s.0 / 4 * gain + g))); px[i + 1] = UInt8(s.1 / 4); px[i + 2] = UInt8(s.2 / 4)
+        } }
+        return SmallImage(w: Self.W, h: Self.H, px: px)
+    }
+    struct Step { var n: V3; var yaw: Double; var pose: Pose; var hidden = false }
+    /// `hand` : 0 = téléphone fixé, 1 = tenu à la main (glisse, tourne, monte et descend).
+    static func step(_ t: Double, hand h: Double) -> Step {
+        let n = V3(0.25 * sin(t * 0.35), 0, -0.35 * sin(t * 1.9)), yaw = 0.25 * sin(t * 0.5)
+        let dx = h * 0.06 * sin(t * 0.8), up = 0.95 + h * 0.2 * sin(t * 0.55), back = 0.42
+        let p = V3(n.x + cos(yaw) * dx + sin(yaw) * back, up, n.z - sin(yaw) * dx + cos(yaw) * back)
+        return Step(n: n, yaw: yaw, pose: pose(yaw: yaw + h * 0.12 * sin(t * 0.45), pitch: 1.1 + h * 0.08 * sin(t * 0.6), roll: h * 0.25 * sin(t * 0.4), at: p))
+    }
+}
+
+final class CoreTests: XCTestCase {
+    func run(hand: Double, seconds: Double, hidden: ClosedRange<Double>? = nil, trouble: ClosedRange<Double>? = nil, still: ClosedRange<Double>? = nil) -> (CleaningRun, [Double], [Double], V3) {
+        let sc = Scene(); var r = CleaningRun(), errors: [Double] = [], angles: [Double] = []
+        let s0 = Scene.step(0, hand: hand), e = V3(cos(s0.yaw) * 0.125, 0, -sin(s0.yaw) * 0.125)
+        let im = sc.render(s0.pose, nozzle: s0.n, yaw: s0.yaw, gain: 1, hidden: false, frame: 0)
+        let c = r.calibrate(sc.lens.project(s0.n - e, s0.pose)!, sc.lens.project(s0.n + e, s0.pose)!, image: im, pose: s0.pose, lens: sc.lens, floorY: 0)
+        XCTAssertEqual(c, .ok(width: r.width)); XCTAssertEqual(r.width, 0.25, accuracy: 0.001)
+        r.start(); let origin = s0.n
+        for i in 1...Int(seconds * 30) {
+            let t = Double(i) / 30; var s = Scene.step(t, hand: hand)
+            if let q = still, t > q.lowerBound { s.n = Scene.step(q.lowerBound, hand: hand).n; s.yaw = Scene.step(q.lowerBound, hand: hand).yaw      // aspirateur immobile, téléphone qui bouge
+                let a = t - q.lowerBound; s.pose = Scene.step(q.lowerBound, hand: 0).pose; s.pose.p = s.pose.p + V3(0.1 * sin(a * 2), 0.1 * sin(a), 0.1 * sin(a * 1.5)) }
+            let im = sc.render(s.pose, nozzle: s.n, yaw: s.yaw, gain: 1 + 0.12 * sin(t * 0.9), hidden: hidden?.contains(t) ?? false, frame: i)
+            r.frame(now: t, pose: s.pose, lens: sc.lens, floorY: 0, origin: origin, image: im, trouble: trouble?.contains(t) ?? false ? "trop sombre" : nil)
+            if !(hidden?.contains(t) ?? false) { errors.append(r.nozzle!.at.flat(to: s.n) * 100); angles.append(abs(r.nozzle!.dx * -sin(s.yaw) - r.nozzle!.dz * cos(s.yaw))) }
+        }
+        return (r, errors.sorted(), angles.sorted(), origin)
+    }
+    func show(_ name: String, _ r: CleaningRun, _ e: [Double], _ a: [Double]) {
+        print(String(format: "MESURE %@ : erreur médiane %.1f cm, 95%% %.1f, max %.1f ; angle 95%% %.0f° ; suivi %.0f%% ; surface %.2f m² ; arrêts %d", name, e[e.count / 2], e[e.count * 95 / 100], e.last!, asin(min(1, a[a.count * 95 / 100])) * 57.3, r.seen / r.time * 100, r.trail.area, r.events.count))
+    }
+    func testFixedPhone() { let (r, e, a, _) = run(hand: 0, seconds: 14); show("téléphone fixé", r, e, a); XCTAssertLessThan(e[e.count * 95 / 100], 2); XCTAssertGreaterThan(r.seen / r.time, 0.95); XCTAssertEqual(r.events.count, 0) }
+    func testHandHeld() { let (r, e, a, _) = run(hand: 1, seconds: 18); show("à la main", r, e, a); XCTAssertLessThan(e[e.count * 95 / 100], 4); XCTAssertGreaterThan(r.seen / r.time, 0.9); XCTAssertEqual(r.events.count, 0) }
+    /// Le défaut de la version web : aspirateur immobile et téléphone qui bouge ne doit pas couper le suivi.
+    func testStillNozzleMovingPhone() { let (r, e, a, _) = run(hand: 0, seconds: 12, still: 4...12); show("aspirateur immobile", r, e, a); XCTAssertLessThan(e[e.count * 95 / 100], 3); XCTAssertGreaterThan(r.seen / r.time, 0.95) }
+    func testHiddenNozzlePausesAndResumes() {
+        let (r, e, a, _) = run(hand: 0, seconds: 14, hidden: 5...8.5); show("embout caché", r, e, a)
+        XCTAssertEqual(r.events.filter { $0.pause == .nozzle }.count, 1); XCTAssertTrue(r.events.allSatisfy { $0.recovered }); XCTAssertNil(r.pause)
+    }
+    func testTrackingTroubleIsLogged() {
+        let (r, _, _, o) = run(hand: 0, seconds: 6, trouble: 2...3); XCTAssertEqual(r.events.count, 1); XCTAssertEqual(r.events[0].duration, 1, accuracy: 0.1)
+        let t = r.report(back: true, origin: o).text(verdict: "Oui", device: "test"); print(t); XCTAssertTrue(t.contains("Arrêt 1 à 0:02 : position perdue (trop sombre), repris après 1,0 s")); XCTAssertTrue(t.contains("Écart au retour sur le repère : "))
+    }
+    func testTrailArea() { var t = Trail(); t.paint(from: V3(0.01, 0, 0.01), to: V3(0.01, 0, 1.99), dx: 1, dz: 0, width: 0.25); XCTAssertEqual(t.area, 0.5, accuracy: 0.12); let a = t.count; t.paint(from: V3(0.01, 0, 1.99), to: V3(0.01, 0, 0.01), dx: 1, dz: 0, width: 0.25); XCTAssertEqual(t.count, a); XCTAssertFalse(t.overflow); t.paint(from: V3(20, 0, 0), to: V3(20, 0, 0), dx: 1, dz: 0, width: 0.2); XCTAssertTrue(t.overflow) }
+    func testWrongTaps() {
+        let sc = Scene(), s = Scene.step(0, hand: 0), im = sc.render(s.pose, nozzle: s.n, yaw: 0, gain: 1, hidden: false, frame: 0); var r = CleaningRun()
+        let p = sc.lens.project(s.n, s.pose)!
+        if case .wrongSize = r.calibrate(p, Pt(p.u + 1, p.v), image: im, pose: s.pose, lens: sc.lens, floorY: 0) {} else { XCTFail() }
+        let sky = Scene.pose(yaw: 0, pitch: -0.5, roll: 0, at: V3(0, 1, 0)); XCTAssertEqual(r.calibrate(Pt(20, 20), Pt(60, 20), image: im, pose: sky, lens: sc.lens, floorY: 0), .notFloor)
+    }
+    func testSpeed() { let sc = Scene(), s = Scene.step(0, hand: 0), im = sc.render(s.pose, nozzle: s.n, yaw: 0, gain: 1, hidden: false, frame: 0); var t = NozzleTracker(image: im, center: sc.lens.project(s.n, s.pose)!, half: Pt(18, 0))!
+        let a = Date(); for _ in 0..<50 { t.update(im, scale: 1) }; print(String(format: "MESURE temps par image : %.1f ms", Date().timeIntervalSince(a) * 20)) }
+}
