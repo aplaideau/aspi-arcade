@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0d12">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Aspi Arcade">
+<meta name="robots" content="noindex">
+<title>Aspi Arcade</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main id="app"></main>
+
+<section id="play" hidden aria-label="Partie en cours">
+  <video id="cam" playsinline muted autoplay></video>
+  <canvas id="fx"></canvas>
+  <div class="hud">
+    <div class="hud-top">
+      <div><small>SCORE</small><b id="h-score">0</b></div>
+      <div class="right"><small>TEMPS</small><b id="h-time">0:00</b></div>
+    </div>
+    <div class="hud-boss" id="h-boss" hidden><span id="h-boss-name">BOSS</span><i><em id="h-boss-hp"></em></i></div>
+    <div class="hud-msg" id="h-msg" aria-live="polite"></div>
+    <div class="hud-bottom">
+      <div class="mult"><b id="h-mult">x1</b><i><em id="h-combo"></em></i></div>
+      <div class="coins"><b id="h-coins">0</b><small>PIÈCES</small></div>
+      <button id="h-pause" class="btn small" type="button">Pause</button>
+    </div>
+  </div>
+  <div id="pause" class="overlay" hidden></div>
+</section>
+
+<dialog id="dlg"></dialog>
+<noscript>Aspi Arcade a besoin de JavaScript pour fonctionner.</noscript>
+<script src="game.js"></script>
+</body>
+</html>
