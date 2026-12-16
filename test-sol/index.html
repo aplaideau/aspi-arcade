@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0d12">
+<meta name="robots" content="noindex">
+<title>Aspi Arcade : test du sol</title>
+<link rel="icon" href="../icon-192.png">
+<link rel="stylesheet" href="../style.css">
+<style>
+#ar{position:fixed;inset:0;background:#000;overflow:hidden;user-select:none;-webkit-user-select:none;touch-action:none}
+#ar canvas{position:absolute;inset:0;width:100%;height:100%}
+.top,.foot{position:absolute;left:0;right:0;padding:0 14px;display:flex;gap:12px;pointer-events:none}
+.top{top:calc(12px + env(safe-area-inset-top));justify-content:space-between;align-items:flex-start}
+.foot{bottom:calc(16px + env(safe-area-inset-bottom));flex-direction:column}
+.foot.high{bottom:auto;top:calc(72px + env(safe-area-inset-top))}
+.foot>*{pointer-events:auto}
+.chip{background:rgba(6,7,11,.85);border-radius:10px;padding:10px 12px;font-weight:700}
+.chip b{display:block;font:400 18px/1.4 var(--pix);color:var(--gold)}
+.chip.bad{background:#7d1226}
+#ar #map{position:static;width:118px;height:118px;border-radius:10px;background:rgba(6,7,11,.85)}
+.tip{background:rgba(6,7,11,.88);border-radius:12px;padding:14px 16px}
+.step{display:flex;align-items:center;gap:12px}
+.step button{width:52px;height:48px;border:0;border-radius:10px;background:var(--line);font-size:22px;font-weight:700}
+.step output{font:400 18px/1 var(--pix);color:var(--gold);min-width:104px;text-align:center}
+progress{width:100%;height:12px;accent-color:var(--mint);margin-top:10px}
+#plan{width:100%;aspect-ratio:1;border-radius:12px;background:var(--panel)}
+.facts{display:grid;grid-template-columns:1fr auto;gap:8px 16px;margin:0}
+.facts dd{margin:0;font-weight:700;color:var(--gold);text-align:right}
+.legal{font-size:14px;color:var(--dim)} .legal a{color:inherit}
+</style>
+</head>
+<body>
+<main id="app"></main>
+<section id="ar" hidden aria-label="Test en cours">
+  <canvas id="feed"></canvas>
+  <canvas id="over"></canvas>
+  <div class="top"><div class="chip" id="chip" role="status">Démarrage</div><canvas id="map" width="236" height="236" aria-label="Plan vu du dessus" hidden></canvas></div>
+  <div class="foot" id="foot"></div>
+</section>
+<script src="test.js"></script>
+</body>
+</html>

@@ -1,0 +1,279 @@
+'use strict';
+/* Page de test : le sol est-il reconnu, et la trace de l'aspirateur reste-t-elle en place ?
+   Repères du moteur : mètres, y vers le haut, sol à y = 0, la caméra regarde vers -z. */
+
+const CELL = .06;            // taille d'une case peinte (m)
+const JUMP = 4;              // au-delà de cette vitesse (m/s), c'est un décrochage, pas un mouvement
+const LIFT = .2;             // embout plus haut que ça (m) : aspirateur levé, on ne peint pas
+const $ = s => document.querySelector(s);
+
+/* ── Interface ── */
+function h(tag, props = {}, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (v == null || v === false) continue;
+    if (k.startsWith('on')) el.addEventListener(k.slice(2), v); else el.setAttribute(k, v === true ? '' : v);
+  }
+  el.append(...kids.flat().filter(k => k != null && k !== false)); return el;
+}
+const btn = (label, fn, cls = '') => h('button', { type: 'button', class: 'btn ' + cls, onclick: fn }, label);
+const num = (v, d = 1) => v.toFixed(d).replace('.', ',');
+const clock = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+
+/* ── Géométrie ── */
+const rot = (q, v) => {      // v tourné par le quaternion q
+  const { x, y, z, w } = q, tx = 2 * (y * v.z - z * v.y), ty = 2 * (z * v.x - x * v.z), tz = 2 * (x * v.y - y * v.x);
+  return { x: v.x + w * tx + y * tz - z * ty, y: v.y + w * ty + z * tx - x * tz, z: v.z + w * tz + x * ty - y * tx };
+};
+const inv = q => ({ x: -q.x, y: -q.y, z: -q.z, w: q.w });
+const add = (a, b) => ({ x: a.x + b.x, y: a.y + b.y, z: a.z + b.z });
+const minus = (a, b) => ({ x: a.x - b.x, y: a.y - b.y, z: a.z - b.z });
+const flat = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
+
+function project(p, cam) {   // point du monde → pixel écran, null s'il est derrière
+  const c = rot(inv(cam.q), minus(p, cam.p)), m = cam.m, w = -c.z;
+  if (w < .05) return null;
+  return { x: ((m[0] * c.x + m[4] * c.y + m[8] * c.z) / w * .5 + .5) * innerWidth, y: (.5 - (m[1] * c.x + m[5] * c.y + m[9] * c.z) / w * .5) * innerHeight };
+}
+function floorAt(sx, sy, cam) { // pixel écran → point du sol, null si on ne vise pas le sol
+  const nx = sx / innerWidth * 2 - 1, ny = 1 - sy / innerHeight * 2, m = cam.m;
+  const d = rot(cam.q, { x: (nx + m[8]) / m[0], y: (ny + m[9]) / m[5], z: -1 });
+  if (d.y > -.05) return null;
+  const s = -cam.p.y / d.y; return s > 0 && s < 6 ? { x: cam.p.x + d.x * s, y: 0, z: cam.p.z + d.z * s } : null;
+}
+
+/* ── État ── */
+const opt = { height: 90, width: 28 };   // cm
+let T = null, cam = null, wake = null, running = false;
+const feed = $('#feed'), over = $('#over'), ox = over.getContext('2d'), map = $('#map'), foot = $('#foot'), chip = $('#chip');
+
+function fresh() {
+  return { mode: 'scan', cells: new Map(), offset: null, nozzle: null, prev: null, mark: null, travel: 0, okTime: 0, time: 0, lost: 0, losses: 0, jumps: 0,
+    dist: 0, frames: 0, last: 0, wasOk: false, since: performance.now(), lastCam: null };
+}
+
+/* ── Écrans ── */
+function intro(error) {
+  const stepper = (key, min, max, step, label) => {
+    const out = h('output', {}, opt[key] + ' cm');
+    const turn = d => () => { opt[key] = Math.max(min, Math.min(max, opt[key] + d)); out.textContent = opt[key] + ' cm'; };
+    return h('div', {}, h('p', {}, label), h('div', { class: 'step' },
+      h('button', { type: 'button', 'aria-label': label + ' : moins', onclick: turn(-step) }, '−'), out,
+      h('button', { type: 'button', 'aria-label': label + ' : plus', onclick: turn(step) }, '+')));
+  };
+  const go = btn('OUVRIR LA CAMÉRA', () => { go.disabled = true; go.textContent = 'CHARGEMENT…'; launch(); }, 'main');
+  $('#ar').hidden = true; $('#app').hidden = false;
+  $('#app').replaceChildren(h('h1', {}, 'Test du sol'),
+    h('p', {}, "On vérifie une seule chose : le téléphone retient-il où l'aspirateur est passé ? Deux minutes suffisent."),
+    ...(error ? [h('p', { class: 'notice warn', role: 'alert' }, error)] : []),
+    h('div', { class: 'stack' }, h('h2', {}, 'Avant de commencer'),
+      h('ol', { class: 'stack', style: 'padding-left:1.3em' },
+        h('li', {}, "Fixe le téléphone sur le manche, caméra arrière vers le sol, avec l'embout visible à l'écran si possible."),
+        h('li', {}, 'Allume la lumière de la pièce.'),
+        h('li', {}, "Tiens l'aspirateur comme pour aspirer."))),
+    h('div', { class: 'stack' }, h('h2', {}, 'Tes mesures'),
+      stepper('height', 30, 150, 5, 'Hauteur du téléphone au-dessus du sol'), stepper('width', 15, 45, 1, "Largeur de l'embout")),
+    h('div', { class: 'stack push' }, go,
+      h('p', { class: 'legal' }, 'Le suivi utilise « XR Engine », créé par Niantic Spatial, Inc. © 2026 Niantic Spatial, Inc. Fourni sans garantie, sous ',
+        h('a', { href: 'xr/LICENSE' }, 'XR Engine License Agreement'), '. Les images de la caméra sont analysées dans le téléphone.')));
+  scrollTo(0, 0);
+}
+
+let engine = null;
+function loadEngine() {
+  return engine = engine || new Promise((ok, ko) => {
+    if (window.XR8) return ok();
+    addEventListener('xrloaded', ok, { once: true });
+    document.head.append(h('script', { src: 'xr/xr.js', 'data-preload-chunks': 'slam', onerror: () => { engine = null; ko(new Error('load')); } }));
+  });
+}
+
+async function launch() {
+  // Les autorisations de mouvement doivent être demandées directement depuis le toucher (iOS)
+  const asks = [window.DeviceMotionEvent, window.DeviceOrientationEvent].filter(E => E && E.requestPermission).map(E => E.requestPermission().catch(() => 'denied'));
+  try {
+    const motion = await Promise.all(asks);
+    if (motion.includes('denied')) return intro("L'accès aux mouvements est refusé, mais le suivi du sol en a besoin. Ferme l'onglet, rouvre la page et accepte.");
+    await loadEngine(); await XR8.loadChunk('slam');
+  } catch { return intro("Le moteur de suivi ne s'est pas chargé. Vérifie ta connexion, puis réessaie."); }
+  T = fresh(); cam = null; $('#app').hidden = true; $('#ar').hidden = false; map.hidden = true; foot.classList.remove('high'); size(); scanUI();
+  XR8.XrController.configure({ disableWorldTracking: false, scale: 'responsive' });
+  place();
+  if (!launch.ready) {
+    launch.ready = true;
+    XR8.addCameraPipelineModules([XR8.GlTextureRenderer.pipelineModule(), XR8.XrController.pipelineModule(), {
+      name: 'aspi',
+      onStart: place,
+      onCameraStatusChange: ({ status }) => { if (status === 'failed') fail("La caméra n'a pas démarré. Autorise-la pour ce site, ferme les autres applis qui l'utilisent, puis réessaie."); },
+      onException: e => fail('Le suivi du sol s\'est arrêté : ' + String(e && e.message || e).slice(0, 140)),
+      onUpdate: ({ processCpuResult: r }) => { if (r && r.reality) tick(r.reality); },
+    }]);
+  }
+  running = true;
+  XR8.run({ canvas: feed, allowedDevices: XR8.XrConfig.device().ANY });
+  try { wake = await navigator.wakeLock.request('screen'); } catch {}
+}
+function stop() { if (!running) return; running = false; try { XR8.stop(); } catch {} if (wake) { wake.release(); wake = null; } }
+function fail(msg) { if (!running) return; stop(); T = null; intro(msg); }
+document.addEventListener('visibilitychange', async () => {
+  if (!running) return;
+  if (document.hidden) XR8.pause(); else { XR8.resume(); if (T) { T.last = 0; T.prev = null; } try { wake = await navigator.wakeLock.request('screen'); } catch {} }
+});
+
+function size() {
+  const d = Math.min(2, devicePixelRatio || 1);
+  for (const c of [feed, over]) { c.width = Math.round(innerWidth * d); c.height = Math.round(innerHeight * d); }
+  ox.setTransform(d, 0, 0, d, 0, 0);
+}
+function place() {           // la caméra part à la hauteur indiquée, au-dessus du sol y = 0
+  XR8.XrController.updateCameraProjectionMatrix({
+    origin: { x: 0, y: opt.height / 100, z: 0 }, facing: { w: 1, x: 0, y: 0, z: 0 },
+    cam: { pixelRectWidth: feed.width, pixelRectHeight: feed.height, nearClipPlane: .01, farClipPlane: 100 },
+  });
+}
+addEventListener('resize', () => { if (running) size(); });
+
+/* ── Étapes pendant la caméra ── */
+const tip = (...k) => h('div', { class: 'tip', role: 'status' }, ...k);
+function scanUI() {
+  const bar = h('progress', { max: 1, value: 0, 'aria-label': 'Repérage du sol' });
+  foot.replaceChildren(tip(h('p', {}, h('b', {}, '1. Repérage. '), "Avance et recule doucement l'aspirateur. Les points blancs doivent se coller au sol."), bar));
+  T.bar = bar;
+}
+function aimUI() {
+  T.mode = 'aim'; foot.classList.add('high'); foot.replaceChildren(tip(h('p', {}, h('b', {}, "2. L'embout. "), "Pose l'aspirateur, puis touche le milieu de l'embout à l'écran. S'il n'est pas visible, touche le sol au plus près.")));
+}
+function aimed() {
+  foot.replaceChildren(tip(h('p', {}, "La barre jaune est-elle bien sur l'embout ? Sinon, touche à nouveau l'écran.")), btn("C'est bien l'embout", startUI, 'ok'));
+}
+function startUI() {
+  T.mode = 'ready'; foot.classList.remove('high'); foot.replaceChildren(tip(h('p', {}, h('b', {}, '3. Le repère. '), "Mets l'embout contre un endroit facile à retrouver, comme un pied de meuble. Tu y reviendras à la fin.")),
+    btn('DÉMARRER', () => {
+      T.mode = 'run'; T.mark = { ...T.nozzle }; T.prev = null; T.time = T.lost = T.losses = T.jumps = T.dist = T.frames = 0; map.hidden = false;
+      foot.replaceChildren(btn('Terminer', endUI));
+    }, 'main'));
+}
+function endUI() {
+  foot.replaceChildren(tip(h('p', {}, "Remets l'embout exactement contre ton repère de départ.")),
+    btn('JE SUIS AU REPÈRE', () => report(true), 'main'), btn('Terminer sans repère', () => report(false)),
+    btn('Continuer à aspirer', () => foot.replaceChildren(btn('Terminer', endUI))));
+}
+over.addEventListener('pointerdown', e => {
+  if (!T || T.mode !== 'aim' || !cam) return;
+  const hit = floorAt(e.clientX, e.clientY, cam);
+  if (!hit) { foot.replaceChildren(tip(h('p', {}, "Ce point n'est pas sur le sol. Touche plus bas."))); return; }
+  T.offset = rot(inv(cam.q), minus(hit, cam.p));   // l'embout est solidaire du téléphone
+  aimed();
+});
+
+/* ── À chaque image ── */
+function tick(r) {
+  if (!T) return;
+  const now = performance.now(), dt = T.last ? Math.min(.25, (now - T.last) / 1000) : 0; T.last = now;
+  cam = { p: r.position, q: r.rotation, m: r.intrinsics };
+  // Le téléphone reste à peu près à sa hauteur : sinon, le suivi a décroché même s'il se dit normal
+  const base = opt.height / 100, ok = r.trackingStatus === 'NORMAL' && cam.p.y > base * .4 && cam.p.y < base * 2.2;
+  chip.className = 'chip' + (ok ? '' : ' bad');
+
+  if (T.mode === 'scan') {
+    if (ok) { T.okTime += dt; if (T.lastCam) T.travel += Math.min(.1, Math.hypot(cam.p.x - T.lastCam.x, cam.p.y - T.lastCam.y, cam.p.z - T.lastCam.z)); }
+    T.lastCam = { ...cam.p }; T.bar.value = Math.min(1, T.okTime / 2.5, T.travel / .5);
+    chip.textContent = ok ? 'Sol repéré' : 'Je cherche le sol';
+    if (T.bar.value >= 1) aimUI();
+    else if (now - T.since > 20000 && !T.skip) { T.skip = true; foot.append(btn('Continuer quand même', aimUI)); }
+  }
+
+  if (T.offset) {
+    const n = add(cam.p, rot(cam.q, T.offset)), fwd = rot(cam.q, { x: 0, y: 0, z: -1 }), up = rot(cam.q, { x: 0, y: 1, z: 0 });
+    // Vers l'avant au sol : regard + haut du téléphone, valable même caméra à la verticale
+    let fx = fwd.x + up.x, fz = fwd.z + up.z; const l = Math.hypot(fx, fz) || 1; fx /= l; fz /= l;
+    T.nozzle = { x: n.x, y: 0, z: n.z, lift: n.y, rx: -fz, rz: fx };
+  }
+
+  if (T.mode === 'run') {
+    T.time += dt; T.frames++;
+    if (!ok) { T.lost += dt; if (T.wasOk) T.losses++; T.prev = null; }
+    else {
+      const n = T.nozzle, d = T.prev ? flat(n, T.prev) : 0;
+      if (T.prev && dt && d / dt > JUMP && d > .15) { T.jumps++; T.prev = n; }
+      else if (n.lift > LIFT) T.prev = null;
+      else { paint(T.prev || n, n, d); T.dist += d; T.prev = n; }
+    }
+    const a = T.cells.size * CELL * CELL;
+    chip.replaceChildren(h('b', {}, clock(T.time)), !ok ? 'Sol perdu' : T.nozzle.lift > LIFT ? 'Embout levé' : num(a) + ' m²');
+    if (T.frames % 6 === 0) plan(map, false);
+  } else if (T.mode !== 'scan') chip.textContent = ok ? 'Sol repéré' : 'Sol perdu';
+  T.wasOk = ok;
+  draw(ok);
+}
+
+function paint(a, b, d) {    // balaie la largeur de l'embout entre deux positions
+  const steps = Math.max(1, Math.ceil(d / (CELL * .5))), half = opt.width / 200, bars = Math.max(1, Math.ceil(half * 2 / (CELL * .5)));
+  for (let i = 1; i <= steps; i++) {
+    const t = i / steps, x = a.x + (b.x - a.x) * t, z = a.z + (b.z - a.z) * t;
+    for (let j = 0; j <= bars; j++) {
+      const o = -half + 2 * half * j / bars, ix = Math.floor((x + b.rx * o) / CELL), iz = Math.floor((z + b.rz * o) / CELL);
+      T.cells.set(ix + ',' + iz, [ix, iz]);
+    }
+  }
+}
+
+function draw(ok) {
+  const W = innerWidth, H = innerHeight; ox.clearRect(0, 0, W, H);
+  const at = (x, z) => project({ x, y: 0, z }, cam);
+  // Trace : toutes les cases dans un seul tracé, pour éviter les coutures
+  ox.beginPath();
+  for (const [ix, iz] of T.cells.values()) {
+    const x = ix * CELL, z = iz * CELL; if (Math.abs(x - cam.p.x) + Math.abs(z - cam.p.z) > 5) continue;
+    const a = at(x, z); if (!a || a.x < -200 || a.x > W + 200 || a.y < -200 || a.y > H + 300) continue;
+    const b = at(x + CELL, z), c = at(x + CELL, z + CELL), d = at(x, z + CELL); if (!b || !c || !d) continue;
+    ox.moveTo(a.x, a.y); ox.lineTo(b.x, b.y); ox.lineTo(c.x, c.y); ox.lineTo(d.x, d.y); ox.closePath();
+  }
+  ox.fillStyle = 'rgba(61,240,176,.5)'; ox.fill();
+  // Points collés au sol, tous les 25 cm
+  const look = floorAt(W / 2, H / 2, cam) || cam.p, gx = Math.round(look.x / .25), gz = Math.round(look.z / .25);
+  ox.fillStyle = ok ? 'rgba(255,255,255,.85)' : 'rgba(255,64,88,.85)';
+  for (let i = -8; i <= 8; i++) for (let j = -8; j <= 8; j++) { const s = at((gx + i) * .25, (gz + j) * .25); if (s) ox.fillRect(s.x - 2, s.y - 2, 4, 4); }
+  if (T.mark) { const s = project(T.mark, cam); if (s) { ox.strokeStyle = '#ff4058'; ox.lineWidth = 5; ox.beginPath(); ox.moveTo(s.x - 14, s.y - 14); ox.lineTo(s.x + 14, s.y + 14); ox.moveTo(s.x + 14, s.y - 14); ox.lineTo(s.x - 14, s.y + 14); ox.stroke(); } }
+  if (T.nozzle) {
+    const n = T.nozzle, w = opt.width / 200, a = at(n.x - n.rx * w, n.z - n.rz * w), b = at(n.x + n.rx * w, n.z + n.rz * w);
+    if (a && b) { ox.strokeStyle = '#ffcf33'; ox.lineWidth = 9; ox.lineCap = 'round'; ox.beginPath(); ox.moveTo(a.x, a.y); ox.lineTo(b.x, b.y); ox.stroke(); }
+  }
+}
+
+function plan(cv, big) {     // plan vu du dessus, cadré sur la zone parcourue
+  const c = cv.getContext('2d'), S = cv.width; c.clearRect(0, 0, S, S);
+  let x0 = T.nozzle.x, x1 = x0, z0 = T.nozzle.z, z1 = z0;
+  for (const [ix, iz] of T.cells.values()) { const x = ix * CELL, z = iz * CELL; x0 = Math.min(x0, x); x1 = Math.max(x1, x + CELL); z0 = Math.min(z0, z); z1 = Math.max(z1, z + CELL); }
+  const span = Math.max(1.5, x1 - x0, z1 - z0) * 1.15, k = S / span, mx = (x0 + x1) / 2 - span / 2, mz = (z0 + z1) / 2 - span / 2;
+  c.fillStyle = '#3df0b0'; for (const [ix, iz] of T.cells.values()) c.fillRect((ix * CELL - mx) * k, (iz * CELL - mz) * k, CELL * k + .7, CELL * k + .7);
+  const dot = (p, col, r) => { c.fillStyle = col; c.beginPath(); c.arc((p.x - mx) * k, (p.z - mz) * k, r, 0, 7); c.fill(); };
+  if (T.mark) dot(T.mark, '#ff4058', S * .025); dot(T.nozzle, '#ffcf33', S * .025);
+  if (big) { c.fillStyle = '#f3f0e6'; c.fillRect(S * .04, S * .95, k, 6); c.font = '500 26px "Chakra Petch",sans-serif'; c.fillText('1 m', S * .04, S * .935); }
+}
+
+/* ── Bilan ── */
+function report(back) {
+  const gap = back ? flat(T.nozzle, T.mark) * 100 : null, t = Math.max(.1, T.time), area = T.cells.size * CELL * CELL;
+  const rows = [['Durée', clock(T.time)], ['Surface aspirée', num(area) + ' m²'], ['Distance parcourue', num(T.dist, 0) + ' m'],
+    ['Écart au retour sur le repère', gap == null ? 'non mesuré' : num(gap, 0) + ' cm'], ['Temps sans voir le sol', num(T.lost / t * 100, 0) + ' %'],
+    ['Pertes du sol', String(T.losses)], ['Sauts de position', String(T.jumps)], ['Images par seconde', num(T.frames / t, 0)]];
+  const cv = h('canvas', { id: 'plan', width: 700, height: 700, role: 'img', 'aria-label': 'Plan de la zone aspirée' }); plan(cv, true);
+  stop(); $('#ar').hidden = true; $('#app').hidden = false;
+  let verdict = '';
+  const picks = h('div', { class: 'picks' }, ['Oui', 'Un peu décalée', 'Non'].map(v => h('button', { type: 'button', class: 'pick', 'aria-pressed': 'false',
+    onclick: e => { verdict = v; [...picks.children].forEach(b => b.setAttribute('aria-pressed', String(b === e.currentTarget))); } }, v)));
+  const text = () => ['Aspi Arcade, test du sol', ...rows.map(([a, b]) => `${a} : ${b}`), `Trace collée au sol : ${verdict || 'pas répondu'}`, `Réglages : hauteur ${opt.height} cm, embout ${opt.width} cm`].join('\n');
+  const copy = btn('COPIER LE BILAN', async () => {
+    try { await navigator.clipboard.writeText(text()); copy.textContent = 'COPIÉ'; }
+    catch { copy.replaceWith(h('textarea', { rows: 12, readonly: true, style: 'width:100%;background:var(--bg);color:inherit;font:inherit;padding:12px' }, text())); }
+  }, 'main');
+  $('#app').replaceChildren(h('h1', {}, 'Bilan'), cv,
+    h('p', { class: 'dim' }, 'Vert : sol aspiré. Rouge : départ. Jaune : arrivée. Ça ressemble à ta pièce ?'),
+    h('dl', { class: 'facts' }, rows.flatMap(([a, b]) => [h('dt', {}, a), h('dd', {}, b)])),
+    h('div', { class: 'stack' }, h('h2', {}, 'La trace restait-elle collée au sol ?'), picks),
+    h('div', { class: 'stack push' }, copy, btn('Refaire un test', () => intro())));
+  scrollTo(0, 0);
+}
+
+intro();

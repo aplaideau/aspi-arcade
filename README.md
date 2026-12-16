@@ -10,3 +10,9 @@ La caméra arrière filme le sol ; le jeu mesure le déplacement de l'image pour
 Site statique, sans installation : `index.html`, `style.css`, `game.js`. Les réglages du jeu sont dans `CFG`, en haut de `game.js`.
 
 Polices : Press Start 2P et Chakra Petch, licence SIL OFL (voir `fonts/`).
+
+## Page de test du sol (`test-sol/`)
+
+Vérifie si le téléphone retient où l'aspirateur est passé. Elle est indépendante du jeu.
+Le suivi utilise « XR Engine » de Niantic Spatial, Inc. (© 2026), non modifié, fourni sans garantie et sous sa propre licence : `test-sol/xr/LICENSE`.
+Cette licence interdit notamment de vendre un produit dont la valeur repose sur ce moteur.
