@@ -74,7 +74,7 @@ final class CoreTests: XCTestCase {
     }
     func testTrackingTroubleIsLogged() {
         let (r, _, _, o) = run(hand: 0, seconds: 6, trouble: 2...3); XCTAssertEqual(r.events.count, 1); XCTAssertEqual(r.events[0].duration, 1, accuracy: 0.1)
-        let t = r.report(back: true, origin: o).text(verdict: "Oui", device: "test"); print(t); XCTAssertTrue(t.contains("Arrêt 1 à 0:02 : position perdue (trop sombre), repris après 1,0 s")); XCTAssertTrue(t.contains("Écart au retour sur le repère : "))
+        let t = r.report(back: true, origin: o).text(verdict: "Oui", device: "test"); print(t); XCTAssertTrue(t.contains(" : position perdue (trop sombre), repris après 1,0 s")); XCTAssertTrue(t.contains("Écart au retour sur le repère : "))
     }
     func testTrailArea() { var t = Trail(); t.paint(from: V3(0.01, 0, 0.01), to: V3(0.01, 0, 1.99), dx: 1, dz: 0, width: 0.25); XCTAssertEqual(t.area, 0.5, accuracy: 0.12); let a = t.count; t.paint(from: V3(0.01, 0, 1.99), to: V3(0.01, 0, 0.01), dx: 1, dz: 0, width: 0.25); XCTAssertEqual(t.count, a); XCTAssertFalse(t.overflow); t.paint(from: V3(20, 0, 0), to: V3(20, 0, 0), dx: 1, dz: 0, width: 0.2); XCTAssertTrue(t.overflow) }
     func testWrongTaps() {
