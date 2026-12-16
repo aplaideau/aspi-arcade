@@ -23,7 +23,8 @@ struct ArcadeButton: ButtonStyle {
     }
 }
 struct Tip: View {
-    var title: String?, text: String
+    let title: String?
+    let text: String
     var body: some View {
         (Text(title.map { $0 + " " } ?? "").font(.strong) + Text(text).font(.text)).foregroundStyle(Color.ink)
             .frame(maxWidth: .infinity, alignment: .leading).padding(14).background(RoundedRectangle(cornerRadius: 12).fill(Color.base.opacity(0.9)))
