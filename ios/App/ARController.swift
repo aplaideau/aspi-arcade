@@ -242,6 +242,8 @@ final class ARController: NSObject, ObservableObject, ARSessionDelegate {
         guard let i = CommandLine.arguments.firstIndex(of: "-demo"), i + 1 < CommandLine.arguments.count else { return }
         #if targetEnvironment(simulator)
         let lens = Lens(fx: 120, fy: 120, cx: 80, cy: 60), name = CommandLine.arguments[i + 1]
+        if name == "intro" { return }
+        let began = Date(); defer { NSLog("DEMO %@ prête en %.1f s", name, Date().timeIntervalSince(began)) }
         // Vue de dessus : l'image factice est unie, l'embout est donc « non vu » après un moment, ce qui montre aussi une interruption
         func pose(_ t: Double) -> Pose { let k = floor(t / 1.5), q = t / 1.5 - k, z = (Int(k) % 2 == 0 ? q : 1 - q) * 1.6; return Pose(right: V3(1, 0, 0), up: V3(0, 0, -1), back: V3(0, 1, 0), p: V3(0.22 * k, 1, -z)) }
         let im = SmallImage(w: 160, h: 120, px: (0..<(160 * 120 * 3)).map { n in let p = n / 3, x = p % 160, y = p / 160; return abs(x - 80) < 16 && abs(y - 60) < 6 ? 40 : UInt8(170 + (x * 7 + y * 13) % 20) })
