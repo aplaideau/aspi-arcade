@@ -23,8 +23,6 @@ jobs:
           xcrun simctl install $UDID build/sim/Build/Products/Debug-iphonesimulator/AspiArcade.app
           mkdir -p build/shots
           for s in intro aim run finish report; do xcrun simctl launch --terminate-running-process $UDID be.aplaideau.aspiarcade -demo $s; sleep 8; xcrun simctl io $UDID screenshot build/shots/$s.png; done
-      - uses: actions/upload-artifact@v4
-        with: { name: captures, path: ios/build/shots }
       - name: Appli pour iPhone (non signée)
         run: |
           cd ios
@@ -36,4 +34,5 @@ jobs:
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
           gh release view prototype-ios >/dev/null 2>&1 || gh release create prototype-ios --prerelease --title "Aspi Arcade, prototype iPhone" --notes "Appli non signée, à installer avec Sideloadly. Voir ios/ pour le code."
-          gh release upload prototype-ios ios/build/AspiArcade.ipa --clobber
+          (cd ios/build/shots && zip -q ../captures.zip *.png)
+          gh release upload prototype-ios ios/build/AspiArcade.ipa ios/build/captures.zip --clobber
