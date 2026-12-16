@@ -27,6 +27,8 @@ const rot = (q, v) => {      // v tourné par le quaternion q
 };
 const inv = q => ({ x: -q.x, y: -q.y, z: -q.z, w: q.w });
 const add = (a, b) => ({ x: a.x + b.x, y: a.y + b.y, z: a.z + b.z });
+const mul = (a, b) => ({ w: a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z, x: a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
+  y: a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x, z: a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w });
 const minus = (a, b) => ({ x: a.x - b.x, y: a.y - b.y, z: a.z - b.z });
 const flat = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
 
@@ -49,7 +51,8 @@ const feed = $('#feed'), over = $('#over'), ox = over.getContext('2d'), map = $(
 
 function fresh() {
   return { mode: 'scan', cells: new Map(), offset: null, nozzle: null, prev: null, mark: null, travel: 0, okTime: 0, time: 0, lost: 0, losses: 0, jumps: 0,
-    dist: 0, frames: 0, last: 0, wasOk: false, since: performance.now(), lastCam: null };
+    dist: 0, frames: 0, last: 0, wasOk: true, since: performance.now(), lastCam: null,
+    fix: null, ui: '', log: [], cause: '', resets: 0, hMin: 9, hMax: 0, light: null, detail: null, sampled: 0 };
 }
 
 /* ── Écrans ── */
@@ -106,6 +109,7 @@ async function launch() {
       onStart: place,
       onCameraStatusChange: ({ status }) => { if (status === 'failed') fail("La caméra n'a pas démarré. Autorise-la pour ce site, ferme les autres applis qui l'utilisent, puis réessaie."); },
       onException: e => fail('Le suivi du sol s\'est arrêté : ' + String(e && e.message || e).slice(0, 140)),
+      onRender: sample,
       onUpdate: ({ processCpuResult: r }) => { if (r && r.reality) tick(r.reality); },
     }]);
   }
@@ -147,16 +151,60 @@ function aimed() {
   foot.replaceChildren(tip(h('p', {}, "La barre jaune est-elle bien sur l'embout ? Sinon, touche à nouveau l'écran.")), btn("C'est bien l'embout", startUI, 'ok'));
 }
 function startUI() {
-  T.mode = 'ready'; foot.classList.remove('high'); foot.replaceChildren(tip(h('p', {}, h('b', {}, '3. Le repère. '), "Mets l'embout contre un endroit facile à retrouver, comme un pied de meuble. Tu y reviendras à la fin.")),
+  T.mode = 'ready'; foot.classList.remove('high'); foot.replaceChildren(tip(h('p', {}, h('b', {}, '3. Le repère. '), "Mets l'embout contre un endroit facile à retrouver, comme un pied de meuble. Tu y reviendras à la fin, dans le même sens.")), floorWarning() || '',
     btn('DÉMARRER', () => {
-      T.mode = 'run'; T.mark = { ...T.nozzle }; T.prev = null; T.time = T.lost = T.losses = T.jumps = T.dist = T.frames = 0; map.hidden = false;
-      foot.replaceChildren(btn('Terminer', endUI));
+      T.mode = 'run'; T.mark = { ...T.nozzle }; T.prev = null; T.wasOk = true; T.log = []; T.fix = T.fix || null; T.time = T.lost = T.losses = T.jumps = T.dist = T.frames = 0; map.hidden = false;
+      runUI();
     }, 'main'));
 }
+function runUI() { T.ui = 'run'; foot.replaceChildren(btn('Terminer', endUI)); }
+
+/* ── Sol perdu : conseil, puis recalage sur le repère sans effacer la trace ── */
+function lostUI() {
+  T.ui = 'lost';
+  const why = T.cause === 'engine' ? 'Arrête-toi et vise une zone bien éclairée, avec des joints ou des veines visibles.'
+    : `Le téléphone semble à ${num(cam.p.y * 100, 0)} cm du sol au lieu de ${opt.height} cm. Remets-le à sa hauteur.`;
+  foot.replaceChildren(tip(h('p', {}, h('b', {}, 'Sol perdu. '), why + ' Si rien ne revient, recale-toi.')),
+    btn('ME RECALER SUR LE REPÈRE', recalUI, 'main'), btn('Terminer', endUI));
+}
+function recalUI() {
+  T.ui = 'recal'; T.fix = null; T.prev = null;
+  place(); XR8.XrController.recenter();       // relance le suivi ; la nouvelle position est raccordée à l'ancienne ci-dessous
+  T.recalBtn = btn('JE SUIS AU REPÈRE', () => {
+    const n = T.nozzle, m = T.mark, a = Math.atan2(n.rx, n.rz), b = Math.atan2(m.rx, m.rz), t = b - a;
+    const q = { w: Math.cos(t / 2), x: 0, y: Math.sin(t / 2), z: 0 }, p = rot(q, { x: n.x, y: 0, z: n.z });
+    T.fix = { q, d: { x: m.x - p.x, y: 0, z: m.z - p.z } }; T.prev = null; T.resets++; runUI();
+  }, 'main');
+  T.recalBtn.disabled = true;
+  foot.replaceChildren(tip(h('p', {}, h('b', {}, 'Recalage. '), "Remets l'embout contre le repère de départ, dans le même sens et à la même hauteur qu'au début. Le bouton s'allume quand le sol est retrouvé.")),
+    T.recalBtn, btn('Terminer sans repère', () => report(false)));
+}
+
+/* ── Lumière et détails du sol, mesurés sur l'image de la caméra ── */
+const probe = document.createElement('canvas'), pc = probe.getContext('2d', { willReadFrequently: true });
+function sample() {
+  const now = performance.now(); if (!T || now - T.sampled < 500) return; T.sampled = now;
+  const w = probe.width = 96, hh = probe.height = Math.round(96 * feed.height / feed.width);
+  try { pc.drawImage(feed, 0, 0, w, hh); } catch { return; }
+  const d = pc.getImageData(0, 0, w, hh).data, g = i => d[i * 4] * .3 + d[i * 4 + 1] * .59 + d[i * 4 + 2] * .11;
+  let sum = 0, edge = 0, n = 0;
+  for (let y = 2; y < hh - 2; y += 2) for (let x = 2; x < w - 2; x += 2) { const i = y * w + x, v = g(i); sum += v; edge += Math.abs(g(i + 2) - v) + Math.abs(g(i + 2 * w) - v); n++; }
+  if (!sum) return;                           // image illisible : on ne conclut rien
+  const mix = (a, b) => a == null ? b : a * .6 + b * .4;
+  T.light = mix(T.light, sum / n / 2.55); T.detail = mix(T.detail, edge / n / 2);
+}
+const LIGHT_MIN = 22, DETAIL_MIN = 3.5;
+function floorWarning() {
+  const dark = T.light != null && T.light < LIGHT_MIN, plain = T.detail != null && T.detail < DETAIL_MIN;
+  if (!dark && !plain) return null;
+  return h('p', { class: 'notice warn', role: 'alert' }, dark ? "L'image est très sombre. Allume d'autres lampes avant de démarrer, sinon le sol risque d'être perdu."
+    : "Le sol paraît très uni à l'image. Vise des joints ou des veines, ou essaie dans une autre pièce.");
+}
 function endUI() {
+  T.ui = 'end';
   foot.replaceChildren(tip(h('p', {}, "Remets l'embout exactement contre ton repère de départ.")),
     btn('JE SUIS AU REPÈRE', () => report(true), 'main'), btn('Terminer sans repère', () => report(false)),
-    btn('Continuer à aspirer', () => foot.replaceChildren(btn('Terminer', endUI))));
+    btn('Continuer à aspirer', runUI));
 }
 over.addEventListener('pointerdown', e => {
   if (!T || T.mode !== 'aim' || !cam) return;
@@ -171,8 +219,11 @@ function tick(r) {
   if (!T) return;
   const now = performance.now(), dt = T.last ? Math.min(.25, (now - T.last) / 1000) : 0; T.last = now;
   cam = { p: r.position, q: r.rotation, m: r.intrinsics };
+  if (T.fix) cam = { p: add(rot(T.fix.q, cam.p), T.fix.d), q: mul(T.fix.q, cam.q), m: cam.m };   // après un recalage
   // Le téléphone reste à peu près à sa hauteur : sinon, le suivi a décroché même s'il se dit normal
-  const base = opt.height / 100, ok = r.trackingStatus === 'NORMAL' && cam.p.y > base * .4 && cam.p.y < base * 2.2;
+  const base = opt.height / 100;
+  T.cause = r.trackingStatus !== 'NORMAL' ? 'engine' : cam.p.y <= base * .4 ? 'low' : cam.p.y >= base * 2.2 ? 'high' : '';
+  const ok = !T.cause;
   chip.className = 'chip' + (ok ? '' : ' bad');
 
   if (T.mode === 'scan') {
@@ -192,11 +243,18 @@ function tick(r) {
 
   if (T.mode === 'run') {
     T.time += dt; T.frames++;
-    if (!ok) { T.lost += dt; if (T.wasOk) T.losses++; T.prev = null; }
-    else {
+    if (!ok) {
+      T.lost += dt; T.prev = null;
+      if (T.wasOk) { T.losses++; T.log.push({ t: T.time, cause: T.cause, y: cam.p.y, d: 0, light: T.light, detail: T.detail, back: false }); }
+      const e = T.log[T.log.length - 1]; if (e && !e.back) e.d += dt;
+      if (e && e.d > 3 && T.ui === 'run') lostUI();
+    } else {
+      const e = T.log[T.log.length - 1]; if (e) e.back = true;
+      if (T.ui === 'lost') runUI();
+      T.hMin = Math.min(T.hMin, cam.p.y); T.hMax = Math.max(T.hMax, cam.p.y);
       const n = T.nozzle, d = T.prev ? flat(n, T.prev) : 0;
       if (T.prev && dt && d / dt > JUMP && d > .15) { T.jumps++; T.prev = n; }
-      else if (n.lift > LIFT) T.prev = null;
+      else if (n.lift > LIFT || T.ui === 'recal') T.prev = null;   // levé ou en recalage : on ne peint pas
       else { paint(T.prev || n, n, d); T.dist += d; T.prev = n; }
     }
     const a = T.cells.size * CELL * CELL;
@@ -204,6 +262,7 @@ function tick(r) {
     if (T.frames % 6 === 0) plan(map, false);
   } else if (T.mode !== 'scan') chip.textContent = ok ? 'Sol repéré' : 'Sol perdu';
   T.wasOk = ok;
+  if (T.ui === 'recal') T.recalBtn.disabled = !ok;
   draw(ok);
 }
 
@@ -254,16 +313,20 @@ function plan(cv, big) {     // plan vu du dessus, cadré sur la zone parcourue
 
 /* ── Bilan ── */
 function report(back) {
-  const gap = back ? flat(T.nozzle, T.mark) * 100 : null, t = Math.max(.1, T.time), area = T.cells.size * CELL * CELL;
+  const gap = back && !T.cause ? flat(T.nozzle, T.mark) * 100 : null, t = Math.max(.1, T.time), area = T.cells.size * CELL * CELL;
   const rows = [['Durée', clock(T.time)], ['Surface aspirée', num(area) + ' m²'], ['Distance parcourue', num(T.dist, 0) + ' m'],
-    ['Écart au retour sur le repère', gap == null ? 'non mesuré' : num(gap, 0) + ' cm'], ['Temps sans voir le sol', num(T.lost / t * 100, 0) + ' %'],
-    ['Pertes du sol', String(T.losses)], ['Sauts de position', String(T.jumps)], ['Images par seconde', num(T.frames / t, 0)]];
+    ['Écart au retour sur le repère', gap == null ? (back ? 'non mesuré, sol perdu' : 'non mesuré') : num(gap, 0) + ' cm'], ['Temps sans voir le sol', num(T.lost / t * 100, 0) + ' %'],
+    ['Pertes du sol', String(T.losses)], ['Sauts de position', String(T.jumps)], ['Recalages', String(T.resets)], ['Images par seconde', num(T.frames / t, 0)],
+    ['Hauteur calculée', T.hMax ? `${num(T.hMin * 100, 0)} à ${num(T.hMax * 100, 0)} cm` : 'inconnue'],
+    ['Lumière', T.light == null ? 'inconnue' : num(T.light, 0) + ' / 100'], ['Détails du sol', T.detail == null ? 'inconnus' : num(T.detail)]];
+  const causes = { engine: 'le moteur ne suit plus', low: 'hauteur calculée trop basse', high: 'hauteur calculée trop haute' };
+  const lossText = T.log.slice(0, 8).map((e, i) => `Perte ${i + 1} à ${clock(e.t)} : ${causes[e.cause]}, hauteur ${num(e.y * 100, 0)} cm, lumière ${e.light == null ? '?' : num(e.light, 0)}, détails ${e.detail == null ? '?' : num(e.detail)}, ${e.back ? 'retrouvé après ' + num(e.d) + ' s' : 'jamais retrouvé'}`);
   const cv = h('canvas', { id: 'plan', width: 700, height: 700, role: 'img', 'aria-label': 'Plan de la zone aspirée' }); plan(cv, true);
   stop(); $('#ar').hidden = true; $('#app').hidden = false;
   let verdict = '';
   const picks = h('div', { class: 'picks' }, ['Oui', 'Un peu décalée', 'Non'].map(v => h('button', { type: 'button', class: 'pick', 'aria-pressed': 'false',
     onclick: e => { verdict = v; [...picks.children].forEach(b => b.setAttribute('aria-pressed', String(b === e.currentTarget))); } }, v)));
-  const text = () => ['Aspi Arcade, test du sol', ...rows.map(([a, b]) => `${a} : ${b}`), `Trace collée au sol : ${verdict || 'pas répondu'}`, `Réglages : hauteur ${opt.height} cm, embout ${opt.width} cm`].join('\n');
+  const text = () => ['Aspi Arcade, test du sol', ...rows.map(([a, b]) => `${a} : ${b}`), ...lossText, `Trace collée au sol : ${verdict || 'pas répondu'}`, `Réglages : hauteur ${opt.height} cm, embout ${opt.width} cm`].join('\n');
   const copy = btn('COPIER LE BILAN', async () => {
     try { await navigator.clipboard.writeText(text()); copy.textContent = 'COPIÉ'; }
     catch { copy.replaceWith(h('textarea', { rows: 12, readonly: true, style: 'width:100%;background:var(--bg);color:inherit;font:inherit;padding:12px' }, text())); }
@@ -271,6 +334,7 @@ function report(back) {
   $('#app').replaceChildren(h('h1', {}, 'Bilan'), cv,
     h('p', { class: 'dim' }, 'Vert : sol aspiré. Rouge : départ. Jaune : arrivée. Ça ressemble à ta pièce ?'),
     h('dl', { class: 'facts' }, rows.flatMap(([a, b]) => [h('dt', {}, a), h('dd', {}, b)])),
+    ...(lossText.length ? [h('div', { class: 'stack' }, h('h2', {}, 'Pertes du sol'), ...lossText.map(l => h('p', {}, l)))] : []),
     h('div', { class: 'stack' }, h('h2', {}, 'La trace restait-elle collée au sol ?'), picks),
     h('div', { class: 'stack push' }, copy, btn('Refaire un test', () => intro())));
   scrollTo(0, 0);
