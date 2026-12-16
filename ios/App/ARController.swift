@@ -13,9 +13,17 @@ struct ARContainer: UIViewRepresentable {
 final class ARController: NSObject, ObservableObject, ARSessionDelegate {
     enum Stage { case intro, scan, aim, ready, run, finish, report }
     @Published var stage = Stage.intro
-    @Published var status = "", clock = "0:00", hint = "", widthText = ""
-    @Published var alert = false, seen = false, calibrated = false, slowScan = false, controlsOnTop = false
-    @Published var map: UIImage?, bigMap: UIImage?
+    @Published var status = ""
+    @Published var clock = "0:00"
+    @Published var hint = ""
+    @Published var widthText = ""
+    @Published var alert = false
+    @Published var seen = false
+    @Published var calibrated = false
+    @Published var slowScan = false
+    @Published var controlsOnTop = false
+    @Published var map: UIImage?
+    @Published var bigMap: UIImage?
     @Published var error: String?
     @Published var report: CleaningRun.Report?
     let view = ARSCNView()
@@ -72,7 +80,7 @@ final class ARController: NSObject, ObservableObject, ARSessionDelegate {
         guard stage == .aim, let f = view.session.currentFrame, let y = floorY else { return }
         let p = g.location(in: view), size = view.bounds.size
         let n = CGPoint(x: p.x / size.width, y: p.y / size.height).applying(f.displayTransform(for: .portrait, viewportSize: size).inverted())
-        let q = Pt(n.x * Double(small.w), n.y * Double(small.h)), lens = lens(f), pose = pose(f)
+        let q = Pt(n.x * Double(small.w), n.y * Double(small.h)), lens = self.lens(f), pose = self.pose(f)
         controlsOnTop = p.y > size.height * 0.5
         guard let a = firstTap else {
             resetTaps()
