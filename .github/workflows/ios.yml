@@ -12,3 +12,28 @@ jobs:
       - uses: actions/checkout@v4
       - name: Tests de la logique
         run: cd ios/Core && swift test -c release -Xswiftc -enable-testing 2>&1 | tee /tmp/tests.txt | tail -60; exit ${PIPESTATUS[0]}
+      - name: Projet Xcode
+        run: brew install xcodegen >/dev/null && cd ios && xcodegen generate && xcodebuild -version
+      - name: Captures d'écran (simulateur)
+        run: |
+          cd ios
+          UDID=$(xcrun simctl list devices available -j | python3 -c "import json,sys;d=json.load(sys.stdin)['devices'];print([x['udid'] for k in sorted(d) if 'iOS' in k for x in d[k] if x['name'].startswith('iPhone')][-1])")
+          xcodebuild -project AspiArcade.xcodeproj -scheme AspiArcade -sdk iphonesimulator -destination "id=$UDID" -derivedDataPath build/sim build -quiet
+          xcrun simctl boot $UDID; xcrun simctl bootstatus $UDID -b >/dev/null
+          xcrun simctl install $UDID build/sim/Build/Products/Debug-iphonesimulator/AspiArcade.app
+          mkdir -p build/shots
+          for s in intro aim run finish report; do xcrun simctl launch --terminate-running-process $UDID be.aplaideau.aspiarcade -demo $s; sleep 8; xcrun simctl io $UDID screenshot build/shots/$s.png; done
+      - uses: actions/upload-artifact@v4
+        with: { name: captures, path: ios/build/shots }
+      - name: Appli pour iPhone (non signée)
+        run: |
+          cd ios
+          xcodebuild -project AspiArcade.xcodeproj -scheme AspiArcade -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build/dev CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CURRENT_PROJECT_VERSION=${{ github.run_number }} build -quiet
+          mkdir -p build/ipa/Payload && cp -R build/dev/Build/Products/Release-iphoneos/AspiArcade.app build/ipa/Payload/
+          plutil -p build/ipa/Payload/AspiArcade.app/Info.plist; lipo -info build/ipa/Payload/AspiArcade.app/AspiArcade; ls build/ipa/Payload/AspiArcade.app
+          cd build/ipa && zip -qry ../AspiArcade.ipa Payload
+      - name: Publier le fichier à installer
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh release view prototype-ios >/dev/null 2>&1 || gh release create prototype-ios --prerelease --title "Aspi Arcade, prototype iPhone" --notes "Appli non signée, à installer avec Sideloadly. Voir ios/ pour le code."
+          gh release upload prototype-ios ios/build/AspiArcade.ipa --clobber
