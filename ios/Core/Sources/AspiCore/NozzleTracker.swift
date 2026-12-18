@@ -21,7 +21,7 @@ public struct NozzleTracker {
     struct Sample { var a, b: Double; var c0: (Double, Double, Double); var c: (Double, Double, Double); var v = 12.0; var w = 1.0 / 18 }
     var pts: [Sample] = []
     var gu = 0, gv = 0, base = 5.0, sep = 4, gain = 1.0
-    var candidate: (Int, Int)?
+    var candidate: (Int, Int)?, candidateAge = 0
     public private(set) var center: Pt
     /// Rotation de l'embout à l'image depuis le calage (téléphone qui tourne dans la main).
     public private(set) var angle = 0.0
@@ -103,10 +103,19 @@ public struct NozzleTracker {
     /// `scale` : taille attendue de l'embout à l'image par rapport au calage (téléphone plus haut ou plus bas).
     public mutating func update(_ im: SmallImage, scale: Double) {
         let W = im.w, H = im.h, sh0 = shape(angle, scale)
-        let lost = misses > 8, from = lost ? (candidate ?? (gu, gv)) : (gu, gv), S = lost ? 30 : 13, st = lost ? 2 : 1
-        var r = scan(im, sh0, us: stride(from: from.0 - S, through: from.0 + S, by: st), vs: stride(from: from.1 - S, through: from.1 + S, by: st), near: from)
-        // Perdu depuis un moment : on cherche dans toute l'image, une fois sur trois pour ménager le téléphone
-        if misses > 25, misses % 3 == 0 {
+        let lost = misses > 8, S = lost ? 30 : 13, st = lost ? 2 : 1
+        var r = scan(im, sh0, us: stride(from: gu - S, through: gu + S, by: st), vs: stride(from: gv - S, through: gv + S, by: st), near: (gu, gv))
+        // Un candidat lointain attend confirmation : on regarde aussi autour de lui
+        if let c = candidate {
+            candidateAge += 1
+            if candidateAge > 6 { candidate = nil }
+            else {
+                let k = scan(im, sh0, us: stride(from: c.0 - 8, through: c.0 + 8, by: 1), vs: stride(from: c.1 - 8, through: c.1 + 8, by: 1), near: c)
+                if k.c < r.c { r = (k.u, k.v, k.c, min(k.second, r.second)) }
+            }
+        }
+        // Perdu depuis un moment : on cherche dans toute l'image, une fois sur deux pour ménager le téléphone
+        if misses > 12, misses % 2 == 0 {
             let g = scan(im, sh0, us: stride(from: 0, through: W - 1, by: 3), vs: stride(from: 0, through: H - 1, by: 3), near: nil)
             if g.c < r.c {
                 let f = scan(im, sh0, us: stride(from: g.u - 2, through: g.u + 2, by: 1), vs: stride(from: g.v - 2, through: g.v + 2, by: 1), near: nil)
@@ -121,7 +130,7 @@ public struct NozzleTracker {
         }
         var good = best.c < max(14, base * 2.2) && r.second - best.c > max(1.0, best.c * 0.1)
         if good, hypot(Double(best.u - gu), Double(best.v - gv)) > 10 {      // grand saut : on attend une confirmation
-            if let c = candidate, hypot(Double(c.0 - best.u), Double(c.1 - best.v)) <= 5 {} else { good = false }
+            if let c = candidate, hypot(Double(c.0 - best.u), Double(c.1 - best.v)) <= 8 {} else { good = false; candidateAge = 0 }
             candidate = (best.u, best.v)
         } else if good { candidate = nil }
         ok = good
