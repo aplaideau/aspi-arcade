@@ -126,7 +126,7 @@ final class ARController: NSObject, ObservableObject, ARSessionDelegate {
         if let sm = summary {
             extra.append(("Pièce", room?.name ?? "nouvelle"))
             if room != nil { extra.append(("Fait aujourd'hui", "\(sm.percent) % du sol connu")) }
-            if sm.once > 0 { extra.append(("À repasser (un seul passage)", m2(RoomPlan.Summary.area(sm.once)))) }
+            if sm.once > 0 { extra.append(("À repasser (pas assez aspiré)", m2(RoomPlan.Summary.area(sm.once)))) }
             if sm.forgotten > 0 { extra.append(("Oublié ou à refaire", m2(RoomPlan.Summary.area(sm.forgotten)))) }
         }
         report = run.report(back: back, origin: markPos).adding(extra)
@@ -378,7 +378,7 @@ final class ARController: NSObject, ObservableObject, ARSessionDelegate {
         case "run": stage = .run
         case "report", "save":
             var extra: [(String, String)] = [("Pièce", room?.name ?? "nouvelle")]
-            if let sm = summary, room != nil { extra.append(("Fait aujourd'hui", "\(sm.percent) % du sol connu")); extra.append(("À repasser (un seul passage)", m2(RoomPlan.Summary.area(sm.once)))) }
+            if let sm = summary, room != nil { extra.append(("Fait aujourd'hui", "\(sm.percent) % du sol connu")); extra.append(("À repasser (pas assez aspiré)", m2(RoomPlan.Summary.area(sm.once)))) }
             report = run.report(back: true, origin: V3(0, 0, 0)).adding(extra); bigMap = plan(700, scale: true)
             mapReady = true
             if room != nil { saveNote = "Salon est enregistré. Choisis-le la prochaine fois pour continuer son plan." }

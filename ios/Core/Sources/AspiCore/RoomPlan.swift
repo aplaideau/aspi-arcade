@@ -9,6 +9,8 @@ public struct RoomPlan: Codable, Identifiable, Equatable {
     /// Sens de l'embout au départ de la toute première partie, dans le repère de la pièce (pour se recaler à la main).
     public var startDir: Double
     public var sessions = 0
+    /// Dernier jour où la pièce a été jouée, même sans zone assez aspirée.
+    public var lastPlayed: Int32?
     public private(set) var cells: [Int32] = []
     public private(set) var days: [Int32] = []
 
@@ -20,7 +22,7 @@ public struct RoomPlan: Codable, Identifiable, Equatable {
     public static func day(_ date: Date, zone: TimeZone = .current) -> Int32 {
         Int32(((date.timeIntervalSince1970 + Double(zone.secondsFromGMT(for: date))) / 86400).rounded(.down))
     }
-    public var lastDay: Int32? { days.max() }
+    public var lastDay: Int32? { lastPlayed ?? days.filter { $0 != Self.onceOnly }.max() }
 
     /// Une valeur par case de la grille, 0 si jamais aspirée.
     public func dense() -> [Int32] {
@@ -38,7 +40,7 @@ public struct RoomPlan: Codable, Identifiable, Equatable {
         }
         cells = []; days = []
         for i in 0..<d.count where d[i] != 0 { cells.append(Int32(i)); days.append(d[i]) }
-        sessions += 1
+        sessions += 1; lastPlayed = max(lastPlayed ?? day, day)
     }
 
     public enum Mark: UInt8 { case none = 0, today, recent, forgotten, once }

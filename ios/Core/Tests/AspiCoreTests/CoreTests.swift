@@ -139,6 +139,7 @@ final class RoomTests: XCTestCase {
         var p = RoomPlan(name: "Couloir", created: 0, startDir: 0); p.merge(strip(0.01, 1, passes: 1), day: 50)
         let d = RoomPlan.classify(days: p.dense(), trail: nil, today: 51)
         XCTAssertEqual(d.summary.forgotten, d.summary.known); XCTAssertGreaterThan(d.summary.known, 0)
+        XCTAssertEqual(p.lastDay, 50)
     }
     func testMergeClassifyAndForget() {
         var p = RoomPlan(name: "Salon", created: 0, startDir: 0.3)
