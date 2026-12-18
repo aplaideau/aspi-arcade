@@ -1,3 +1,4 @@
+import AspiCore
 import SwiftUI
 
 @main struct AspiApp: App {
@@ -33,22 +34,7 @@ struct IntroView: View {
                         .font(.pixel(44)).minimumScaleFactor(0.6).lineLimit(1).frame(maxWidth: .infinity).padding(.vertical, 20)
                     if !ar.rooms.isEmpty {
                         Text("Tes pièces").font(.pixel(15)).foregroundStyle(Color.mint)
-                        ForEach(ar.rooms) { p in
-                            let sm = ar.progress(of: p)
-                            HStack(spacing: 12) {
-                                Button { ar.begin(p) } label: {
-                                    HStack {
-                                        VStack(alignment: .leading, spacing: 4) {
-                                            Text(p.name).font(.strong)
-                                            Text("\(last(p)) · \(sm.percent) % fait aujourd'hui").font(.text).foregroundStyle(Color.dim)
-                                        }
-                                        Spacer()
-                                        Text("JOUER").font(.pixel(11)).foregroundStyle(Color.gold)
-                                    }.padding(14).frame(minHeight: 64).background(RoundedRectangle(cornerRadius: 12).fill(Color.panel))
-                                }.foregroundStyle(Color.ink)
-                                Button { toDelete = p } label: { Image(systemName: "trash").frame(width: 48, height: 64) }.foregroundStyle(Color.dim).accessibilityLabel("Supprimer \(p.name)")
-                            }
-                        }
+                        ForEach(ar.rooms) { p in RoomRow(room: p, detail: "\(last(p)) · \(ar.progress(of: p).percent) % fait aujourd'hui", play: { ar.begin(p) }, remove: { toDelete = p }) }
                     }
                     Text(ar.rooms.isEmpty ? "Avant de commencer" : "Rappel").font(.pixel(15)).foregroundStyle(Color.mint)
                     ForEach(Array(steps.enumerated()), id: \.offset) { i, s in
@@ -154,6 +140,25 @@ struct ReportView: View {
                 Button(copied ? "COPIÉ" : "COPIER LE BILAN") { UIPasteboard.general.string = text; copied = true }.buttonStyle(ArcadeButton(kind: .main))
                 Button("Retour aux pièces") { ar.stage = .intro }.buttonStyle(ArcadeButton())
             }.foregroundStyle(Color.ink).padding(20)
+        }
+    }
+}
+
+struct RoomRow: View {
+    let room: RoomPlan, detail: String, play: () -> Void, remove: () -> Void
+    var body: some View {
+        HStack(spacing: 12) {
+            Button(action: play) {
+                HStack {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(room.name).font(.strong)
+                        Text(detail).font(.text).foregroundStyle(Color.dim)
+                    }
+                    Spacer()
+                    Text("JOUER").font(.pixel(11)).foregroundStyle(Color.gold)
+                }.padding(14).frame(minHeight: 64).background(RoundedRectangle(cornerRadius: 12).fill(Color.panel))
+            }.foregroundStyle(Color.ink)
+            Button(action: remove) { Image(systemName: "trash").frame(width: 48, height: 64) }.foregroundStyle(Color.dim).accessibilityLabel("Supprimer \(room.name)")
         }
     }
 }
