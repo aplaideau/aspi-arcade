@@ -7,7 +7,7 @@ public struct CleaningRun {
         public var text: String {
             switch self {
             case .tracking(let why): return "position perdue (\(why))"
-            case .nozzle: return "embout non reconnu"
+            case .nozzle: return "embout perdu trop longtemps"
             case .jump: return "saut de position"
             }
         }
@@ -15,12 +15,13 @@ public struct CleaningRun {
     public struct Event { public let at: Double; public let pause: Pause; public var duration: Double; public var recovered: Bool }
     public struct Nozzle { public var at: V3; public var dx, dz: Double }
 
-    public static let maxSpeed = 4.0, holdTime = 1.5
+    /// Embout perdu de vue : on le suppose au même endroit par rapport au téléphone (support fixe) pendant au plus `estimateLimit` s.
+    public static let maxSpeed = 4.0, estimateLimit = 15.0
     public private(set) var trail = Trail()
     public private(set) var nozzle: Nozzle?
     public private(set) var width = 0.0
     public private(set) var running = false
-    public private(set) var time = 0.0, distance = 0.0, seen = 0.0, paused = 0.0
+    public private(set) var time = 0.0, distance = 0.0, seen = 0.0, paused = 0.0, estimated = 0.0
     public private(set) var events: [Event] = []
     public private(set) var heights: (Double, Double)?
     public private(set) var pause: Pause?
@@ -38,16 +39,29 @@ public struct CleaningRun {
         guard w > 0.10, w < 0.60 else { return .wrongSize(width: w) }
         let mid = Pt((a.u + b.u) / 2, (a.v + b.v) / 2); half = Pt((b.u - a.u) / 2, (b.v - a.v) / 2)
         guard let t = NozzleTracker(image: image, center: mid, half: half) else { return .unreadable }
-        tracker = t; width = w; scale = 1; unseen = 0; smooth = mid; tracked = true
+        tracker = t; width = w; scale = 1; unseen = 0; smooth = mid; tracked = true; previous = nil
         locate(pose, lens, floorY)
         return .ok(width: w)
     }
     public mutating func clearNozzle() { tracker = nil; nozzle = nil; smooth = nil; tracked = false }
+    /// Apparence de l'embout calé, à garder pour la prochaine partie.
+    public var memory: NozzleMemory? { tracker?.memory(half: half, width: width) }
+    /// Cherche dans l'image un embout déjà connu et le cale tout seul. nil si rien de sûr.
+    public mutating func find(_ m: NozzleMemory, image: SmallImage, pose: Pose, lens: Lens, floorY: Double) -> Calibration? {
+        guard let hit = NozzleTracker.find(m, in: image) else { return nil }
+        let h = Pt(m.hu * hit.scale, m.hv * hit.scale), c = hit.center
+        let r = calibrate(Pt(c.u - h.u, c.v - h.v), Pt(c.u + h.u, c.v + h.v), image: image, pose: pose, lens: lens, floorY: floorY)
+        guard case .ok(let w) = r, abs(w - m.width) < 0.06 else { clearNozzle(); return nil }
+        return r
+    }
 
     public mutating func start() {
-        trail = Trail(); time = 0; distance = 0; seen = 0; paused = 0; events = []; heights = nil; previous = nil; pause = nil; running = true
+        trail = Trail(); time = 0; distance = 0; seen = 0; paused = 0; estimated = 0; events = []; heights = nil; previous = nil; pause = nil; running = true
     }
     public mutating func stop() { running = false }
+    /// Pause en cours de partie (pour recaler l'embout), sans effacer la trace.
+    public mutating func hold() { running = false; previous = nil; pause = nil }
+    public mutating func resume() { running = true; previous = nil; last = nil }
 
     /// L'embout est toujours ramené au sol : lever ou incliner le téléphone ne coupe plus la trace.
     private mutating func locate(_ pose: Pose, _ lens: Lens, _ floorY: Double) {
@@ -73,14 +87,14 @@ public struct CleaningRun {
         unseen = tracked ? 0 : unseen + dt
         if trouble == nil { locate(pose, lens, floorY) }
         guard running, let n = nozzle else { return }
-        time += dt; if tracked { seen += dt }
+        time += dt; if tracked { seen += dt } else if unseen <= Self.estimateLimit, trouble == nil { estimated += dt }
         let height = pose.p.y - floorY
         if trouble == nil { heights = heights.map { (min($0.0, height), max($0.1, height)) } ?? (height, height) }
 
         let here = n.at.inRoom(origin: origin, yaw: yaw), c = cos(yaw), sn = sin(yaw), dx = n.dx * c - n.dz * sn, dz = n.dx * sn + n.dz * c
         var why: Pause?
         if let t = trouble { why = .tracking(t) }
-        else if unseen > Self.holdTime { why = .nozzle }
+        else if unseen > Self.estimateLimit { why = .nozzle }
         else if let p = previous, dt > 0, p.flat(to: here) > 0.15, p.flat(to: here) / dt > Self.maxSpeed { why = .jump }
 
         if let w = why {
@@ -91,7 +105,7 @@ public struct CleaningRun {
         } else {
             if pause != nil, !events.isEmpty { events[events.count - 1].recovered = true }
             let from = previous ?? here
-            trail.paint(from: from, to: here, dx: dx, dz: dz, width: width); distance += from.flat(to: here); previous = here
+            trail.paint(from: from, to: here, dx: dx, dz: dz, width: width, time: time); distance += from.flat(to: here); previous = here
         }
         pause = why
     }
@@ -110,7 +124,8 @@ public struct CleaningRun {
         let gap = valid ? nozzle.map { $0.at.flat(to: origin) * 100 } : nil
         let rows = [("Durée", clock(time)), ("Surface aspirée", f(trail.area, 1) + " m²"), ("Distance parcourue", f(distance, 0) + " m"),
             ("Écart au retour sur le repère", gap.map { f($0, 0) + " cm" } ?? (back ? "non mesuré, embout ou position perdus" : "non mesuré")),
-            ("Trace interrompue", f(paused / t * 100, 0) + " % du temps"), ("Embout bien suivi", f(seen / t * 100, 0) + " %"),
+            ("Trace interrompue", f(paused / t * 100, 0) + " % du temps"), ("Embout bien suivi", f(seen / t * 100, 0) + " %"), ("Embout estimé (non vu)", f(estimated, 0) + " s"),
+            ("Passé au moins 2 fois", f(trail.doneArea, 1) + " m² sur " + f(trail.area, 1)),
             ("Largeur de l'embout", f(width * 100, 0) + " cm"), ("Hauteur du téléphone", heights.map { "\(f($0.0 * 100, 0)) à \(f($0.1 * 100, 0)) cm" } ?? "inconnue")]
         var list = events.prefix(10).enumerated().map { i, e in "Arrêt \(i + 1) à \(clock(e.at)) : \(e.pause.text), " + (e.recovered ? "repris après \(f(e.duration, 1)) s" : "sans reprise") }
         if events.count > 10 { list.append("Et \(events.count - 10) autres arrêts") }

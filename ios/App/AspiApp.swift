@@ -80,9 +80,9 @@ struct RunView: View {
             case .scan: Tip(title: "1. Le sol.", text: ar.slowScan ? "Je ne trouve pas encore le sol. Éloigne un peu le téléphone et balaie doucement la pièce, avec plus de lumière." : "Filme le sol en avançant et reculant doucement. Des points blancs s'y collent quand il est repéré.")
             case .aim:
                 if ar.calibrated {
-                    Tip(title: ar.seen ? "Embout reconnu." : "Embout non reconnu.", text: ar.seen ? "\(ar.widthText) de large. La barre jaune doit bien le couvrir. Sinon, touche à nouveau un bout." : "Touche à nouveau ses deux bouts, bien cadrés.")
-                    Button("C'est bien l'embout") { ar.accept() }.buttonStyle(ArcadeButton(kind: .ok)).disabled(!ar.seen)
-                } else { Tip(title: "2. L'embout.", text: ar.hint) }
+                    Tip(title: ar.seen ? (ar.autoFound ? "Embout retrouvé tout seul." : "Embout reconnu.") : "Embout non reconnu.", text: ar.seen ? "\(ar.widthText) de large. La barre jaune doit bien le couvrir. Sinon, touche un bout de l'embout, puis l'autre." : "Touche à nouveau ses deux bouts, bien cadrés.")
+                    Button(ar.recal ? "REPRENDRE LA PARTIE" : "C'est bien l'embout") { ar.accept() }.buttonStyle(ArcadeButton(kind: .ok)).disabled(!ar.seen)
+                } else { Tip(title: ar.recal ? "Partie en pause." : "2. L'embout.", text: ar.hint) }
             case .ready:
                 if ar.manual {
                     Tip(title: "3. Le recalage.", text: "Mets l'embout exactement là où tu avais démarré la toute première fois dans \(ar.room?.name ?? "cette pièce"), et dans le même sens.")
@@ -90,7 +90,11 @@ struct RunView: View {
                     Tip(title: "3. Le repère.", text: (ar.room != nil ? "Le plan de \(ar.room!.name) est en place au sol. " : "") + "Mets l'embout contre un endroit facile à retrouver, comme un pied de meuble. Tu y reviendras à la fin.")
                 }
                 Button("DÉMARRER") { ar.start() }.buttonStyle(ArcadeButton(kind: .main)).disabled(!ar.seen)
-            case .run: Button("Terminer") { ar.stage = .finish }.buttonStyle(ArcadeButton())
+            case .run:
+                HStack(spacing: 12) {
+                    Button("Recaler l'embout") { ar.recalibrate() }.buttonStyle(ArcadeButton())
+                    Button("Terminer") { ar.stage = .finish }.buttonStyle(ArcadeButton())
+                }
             case .finish:
                 Tip(title: nil, text: "Remets l'embout exactement contre ton repère de départ, marqué d'une croix rouge.")
                 Button("JE SUIS AU REPÈRE") { ar.finish(back: true) }.buttonStyle(ArcadeButton(kind: .main))
@@ -98,7 +102,7 @@ struct RunView: View {
                 Button("Continuer à aspirer") { ar.stage = .run }.buttonStyle(ArcadeButton())
             default: EmptyView()
             }
-            if [.relocate, .scan, .aim, .ready].contains(ar.stage) {
+            if [.relocate, .scan, .aim, .ready].contains(ar.stage) && !ar.recal {
                 Button("Annuler") { ar.cancel() }.font(.strong).foregroundStyle(Color.ink).padding(.horizontal, 22).frame(minHeight: 44).background(Capsule().fill(Color.base.opacity(0.88)))
             }
         }
@@ -116,7 +120,7 @@ struct ReportView: View {
             VStack(alignment: .leading, spacing: 18) {
                 Text("Bilan").font(.pixel(21)).foregroundStyle(Color.gold)
                 if let m = ar.bigMap { Image(uiImage: m).resizable().interpolation(.none).aspectRatio(1, contentMode: .fit).clipShape(RoundedRectangle(cornerRadius: 12)).accessibilityLabel("Plan de la zone aspirée") }
-                Text("Vert : aspiré aujourd'hui. Gris : ces 7 derniers jours. Rouge : oublié depuis plus longtemps. Point rouge : départ, point jaune : arrivée.").font(.text).foregroundStyle(Color.dim)
+                Text("Vert : aspiré aujourd'hui (2 passages). Jaune : un seul passage, à repasser. Gris : fait ces 7 derniers jours. Rouge : oublié ou à refaire. Point rouge : départ, point jaune : arrivée.").font(.text).foregroundStyle(Color.dim)
                 if ar.room == nil && ar.stage == .report {
                     VStack(alignment: .leading, spacing: 12) {
                         Text("Enregistrer cette pièce").font(.pixel(13)).foregroundStyle(Color.mint)

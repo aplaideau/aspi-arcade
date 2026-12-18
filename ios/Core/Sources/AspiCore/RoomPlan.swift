@@ -28,18 +28,24 @@ public struct RoomPlan: Codable, Identifiable, Equatable {
         for (k, i) in cells.enumerated() where i >= 0 && Int(i) < d.count { d[Int(i)] = days[k] }
         return d
     }
-    /// Ajoute une partie au plan.
+    /// Jour fictif très ancien : sol connu mais passé une seule fois, donc à refaire.
+    public static let onceOnly: Int32 = 1
+    /// Ajoute une partie au plan. Une case n'est datée que si elle a eu assez de passages.
     public mutating func merge(_ trail: Trail, day: Int32) {
         var d = dense()
-        for i in 0..<d.count where trail.cells[i] != 0 { d[i] = day }
+        for i in 0..<d.count where trail.cells[i] != 0 {
+            if trail.cells[i] >= Trail.enough { d[i] = day } else if d[i] == 0 { d[i] = Self.onceOnly }
+        }
         cells = []; days = []
         for i in 0..<d.count where d[i] != 0 { cells.append(Int32(i)); days.append(d[i]) }
         sessions += 1
     }
 
-    public enum Mark: UInt8 { case none = 0, today, recent, forgotten }
+    public enum Mark: UInt8 { case none = 0, today, recent, forgotten, once }
     public struct Summary: Equatable {
         public let known, today, recent, forgotten: Int
+        /// Passé une seule fois aujourd'hui : à repasser.
+        public var once = 0
         /// Part du sol déjà connu qui a été aspirée aujourd'hui.
         public var percent: Int { known == 0 ? 0 : Int((Double(today) / Double(known) * 100).rounded()) }
         public static func area(_ cells: Int) -> Double { Double(cells) * Trail.cell * Trail.cell }
@@ -47,17 +53,18 @@ public struct RoomPlan: Codable, Identifiable, Equatable {
     /// État de chaque case, en mêlant le plan enregistré (`days`, de `dense()`) et la partie en cours.
     public static func classify(days: [Int32], trail: Trail?, today: Int32) -> (grid: [UInt8], summary: Summary, box: (Int, Int, Int, Int)?) {
         let n = Trail.size * Trail.size, has = days.count == n
-        var grid = [UInt8](repeating: 0, count: n), k = 0, t = 0, r = 0, f = 0
+        var grid = [UInt8](repeating: 0, count: n), k = 0, t = 0, r = 0, f = 0, o = 0
         var x0 = Int.max, z0 = Int.max, x1 = -1, z1 = -1
         for i in 0..<n {
-            let d = has ? days[i] : 0, now = trail.map { $0.cells[i] != 0 } ?? false
-            let m: Mark = now || (d != 0 && d >= today) ? .today : d == 0 ? .none : today - d >= forgetAfter ? .forgotten : .recent
+            let d = has ? days[i] : 0, n = trail?.cells[i] ?? 0
+            let m: Mark = n >= Trail.enough || (d != 0 && d >= today) ? .today : n > 0 ? .once : d == 0 ? .none : today - d >= forgetAfter ? .forgotten : .recent
             guard m != .none else { continue }
             grid[i] = m.rawValue; k += 1
-            switch m { case .today: t += 1; case .recent: r += 1; default: f += 1 }
+            switch m { case .today: t += 1; case .recent: r += 1; case .once: o += 1; default: f += 1 }
             let x = i % Trail.size, z = i / Trail.size
             x0 = min(x0, x); x1 = max(x1, x); z0 = min(z0, z); z1 = max(z1, z)
         }
-        return (grid, Summary(known: k, today: t, recent: r, forgotten: f), x1 < 0 ? nil : (x0, z0, x1, z1))
+        var sm = Summary(known: k, today: t, recent: r, forgotten: f); sm.once = o
+        return (grid, sm, x1 < 0 ? nil : (x0, z0, x1, z1))
     }
 }

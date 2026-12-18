@@ -33,6 +33,9 @@ final class ARController: NSObject, ObservableObject, ARSessionDelegate {
     @Published var saveNote: String?
     @Published var mapNote: String?
     @Published var mapReady = false
+    /// Recalage de l'embout en cours de partie : le chrono est en pause, la trace est gardée.
+    @Published private(set) var recal = false
+    @Published private(set) var autoFound = false
     let view = ARSCNView()
 
     private let small = (w: 160, h: 120)
@@ -43,6 +46,7 @@ final class ARController: NSObject, ObservableObject, ARSessionDelegate {
     private var roomDays: [Int32] = [], today = RoomPlan.day(Date()), grid: [UInt8] = [], summary: RoomPlan.Summary?, box: (Int, Int, Int, Int)?
     private var pendingMap: ARWorldMap?, newRoomDir = 0.0
     private let store = RoomStore()
+    private var nozzleMemory: NozzleMemory? = UserDefaults.standard.data(forKey: "embout").flatMap { try? JSONDecoder().decode(NozzleMemory.self, from: $0) }
     private var firstTap: Pt?, tapNode: SCNNode?, frameNo = 0, scanStart = 0.0, floorSince: Double?, painted = -1
     private let trailNode = SCNNode(), dots = SCNNode(), bar = SCNNode(), cross = SCNNode()
     private let cells = SCNMaterial()
@@ -66,7 +70,7 @@ final class ARController: NSObject, ObservableObject, ARSessionDelegate {
             guard ok else { self.error = "La caméra est bloquée. Autorise-la dans Réglages > Aspi Arcade, puis réessaie."; return }
             self.run = CleaningRun(); self.floorID = nil; self.floorY = nil; self.mark = nil; self.piece = nil; self.floorSince = nil; self.scanStart = 0; self.painted = -1
             self.resetTaps(); self.map = nil; self.slowScan = false; self.relocSlow = false; self.controlsOnTop = false; self.cells.diffuse.contents = UIColor.clear
-            self.room = room; self.today = RoomPlan.day(Date()); self.roomDays = room?.dense() ?? []; self.pendingMap = nil; self.saveNote = nil; self.mapNote = nil; self.mapReady = false
+            self.room = room; self.today = RoomPlan.day(Date()); self.roomDays = room?.dense() ?? []; self.pendingMap = nil; self.saveNote = nil; self.mapNote = nil; self.mapReady = false; self.recal = false
             self.refreshGrid()
             for n in [self.trailNode, self.dots, self.bar, self.cross] { n.isHidden = true }
             let c = ARWorldTrackingConfiguration(); c.planeDetection = [.horizontal]; c.worldAlignment = .gravity; c.isLightEstimationEnabled = false
@@ -84,7 +88,12 @@ final class ARController: NSObject, ObservableObject, ARSessionDelegate {
     func progress(of p: RoomPlan) -> RoomPlan.Summary { RoomPlan.classify(days: p.dense(), trail: nil, today: RoomPlan.day(Date())).summary }
     func cancel() { halt(); stage = .intro }
     private func halt() { view.session.pause(); UIApplication.shared.isIdleTimerDisabled = false; run.stop() }
-    func accept() { controlsOnTop = false; stage = .ready }
+    func accept() {
+        controlsOnTop = false
+        if let m = run.memory, let d = try? JSONEncoder().encode(m) { nozzleMemory = m; UserDefaults.standard.set(d, forKey: "embout") }
+        if recal { recal = false; run.resume(); stage = .run } else { stage = .ready }
+    }
+    func recalibrate() { run.hold(); resetTaps(); recal = true; controlsOnTop = false; stage = .aim }
     func start() {
         guard let n = run.nozzle, let y = floorY else { return }
         var t = matrix_identity_float4x4; t.columns.3 = SIMD4(Float(n.at.x), Float(y), Float(n.at.z), 1)
@@ -108,7 +117,8 @@ final class ARController: NSObject, ObservableObject, ARSessionDelegate {
         if let sm = summary {
             extra.append(("Pièce", room?.name ?? "nouvelle"))
             if room != nil { extra.append(("Fait aujourd'hui", "\(sm.percent) % du sol connu")) }
-            if sm.forgotten > 0 { extra.append(("Oublié depuis 7 jours ou plus", m2(RoomPlan.Summary.area(sm.forgotten)))) }
+            if sm.once > 0 { extra.append(("À repasser (un seul passage)", m2(RoomPlan.Summary.area(sm.once)))) }
+            if sm.forgotten > 0 { extra.append(("Oublié ou à refaire", m2(RoomPlan.Summary.area(sm.forgotten)))) }
         }
         report = run.report(back: back, origin: markPos).adding(extra)
         bigMap = plan(700, scale: true)
@@ -133,7 +143,7 @@ final class ARController: NSObject, ObservableObject, ARSessionDelegate {
     private func m2(_ v: Double) -> String { String(format: "%.1f m²", v).replacingOccurrences(of: ".", with: ",") }
     var deviceText: String { "iOS \(UIDevice.current.systemVersion), appli \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?")" }
 
-    private func resetTaps() { firstTap = nil; tapNode?.removeFromParentNode(); tapNode = nil; calibrated = false; seen = false; bar.isHidden = true; run.clearNozzle(); hint = "Pose l'aspirateur, puis touche un bout de l'embout à l'écran, et ensuite l'autre bout." }
+    private func resetTaps() { autoFound = false; firstTap = nil; tapNode?.removeFromParentNode(); tapNode = nil; calibrated = false; seen = false; bar.isHidden = true; run.clearNozzle(); hint = "Pose l'aspirateur, puis touche un bout de l'embout à l'écran, et ensuite l'autre bout." }
 
     @objc private func tap(_ g: UITapGestureRecognizer) {
         guard stage == .aim, let f = view.session.currentFrame, let y = floorY else { return }
@@ -191,6 +201,11 @@ final class ARController: NSObject, ObservableObject, ARSessionDelegate {
             if let s = floorSince, now - s > 1.5 { stage = .aim }
         }
         guard let y = floorY else { return }
+        // Embout déjà connu : on le cherche tout seul, sans attendre qu'il soit touché à l'écran
+        if stage == .aim, !calibrated, firstTap == nil, frameNo % 10 == 0, trouble == nil, let m = nozzleMemory, let im = shrink(f.capturedImage),
+           case .ok(let w)? = run.find(m, image: im, pose: pose(f), lens: lens(f), floorY: y) {
+            calibrated = true; seen = true; autoFound = true; widthText = "\(Int((w * 100).rounded())) cm"
+        }
         let image = run.nozzle != nil && frameNo % 2 == 0 ? shrink(f.capturedImage) : nil
         run.frame(now: now, pose: pose(f), lens: lens(f), floorY: y, origin: origin, yaw: yaw, image: image, trouble: trouble)
         show(y, trouble)
@@ -218,6 +233,7 @@ final class ARController: NSObject, ObservableObject, ARSessionDelegate {
         switch run.pause {
         case .tracking(let w)?: set(\.status, "Position perdue (\(w))")
         case .nozzle?: set(\.status, "Embout non vu")
+        case _ where !run.tracked: set(\.status, "Je cherche l'embout")
         default: set(\.status, room != nil ? "\(summary?.percent ?? 0) % fait · " + m2(run.trail.area) : m2(run.trail.area))
         }
         if frameNo % 12 == 0 { map = plan(236, scale: false) }
@@ -291,7 +307,7 @@ final class ARController: NSObject, ObservableObject, ARSessionDelegate {
     }
     private func refreshGrid() { let c = RoomPlan.classify(days: roomDays, trail: run.trail, today: today); grid = c.grid; summary = c.summary; box = c.box }
     /// Couleurs : vert fait aujourd'hui, gris fait ces 7 derniers jours, rouge oublié depuis plus longtemps.
-    private static let colors: [(UInt8, UInt8, UInt8, UInt8)] = [(0, 0, 0, 0), (61, 240, 176, 150), (190, 200, 215, 55), (255, 64, 88, 130)]
+    private static let colors: [(UInt8, UInt8, UInt8, UInt8)] = [(0, 0, 0, 0), (61, 240, 176, 150), (190, 200, 215, 55), (255, 64, 88, 130), (255, 207, 51, 130)]
     /// Une case = un pixel ; le haut de l'image est le côté -z du repère de la pièce.
     private func trailImage(opaque: Bool = false) -> CGImage? {
         let n = Trail.size
@@ -350,7 +366,7 @@ final class ARController: NSObject, ObservableObject, ARSessionDelegate {
         case "run": stage = .run
         case "report", "save":
             var extra: [(String, String)] = [("Pièce", room?.name ?? "nouvelle")]
-            if let sm = summary, room != nil { extra.append(("Fait aujourd'hui", "\(sm.percent) % du sol connu")); extra.append(("Oublié depuis 7 jours ou plus", m2(RoomPlan.Summary.area(sm.forgotten)))) }
+            if let sm = summary, room != nil { extra.append(("Fait aujourd'hui", "\(sm.percent) % du sol connu")); extra.append(("À repasser (un seul passage)", m2(RoomPlan.Summary.area(sm.once)))) }
             report = run.report(back: true, origin: V3(0, 0, 0)).adding(extra); bigMap = plan(700, scale: true)
             mapReady = true
             if room != nil { saveNote = "Salon est enregistré. Choisis-le la prochaine fois pour continuer son plan." }

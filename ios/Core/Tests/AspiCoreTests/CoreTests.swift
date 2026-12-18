@@ -5,6 +5,8 @@ import XCTest
 struct Scene {
     static let W = 160, H = 120
     let lens = Lens(fx: 120, fy: 120, cx: 80, cy: 60)
+    /// Luminance de l'embout : 32 = noir sur sol clair, ~125 = presque comme le sol.
+    var noz = 32.0
     static func hash(_ x: Int, _ y: Int) -> Double { var h = UInt32(truncatingIfNeeded: x &* 374761393 &+ y &* 668265263); h = (h ^ (h >> 13)) &* 1274126177; return Double((h ^ (h >> 16)) & 1023) / 1023 }
     static func noise(_ x: Double, _ y: Double) -> Double {
         let i = Int(floor(x)), j = Int(floor(y)), a = x - floor(x), b = y - floor(y)
@@ -24,8 +26,8 @@ struct Scene {
                 let q = Pt(Double(x) + (k & 1 == 0 ? -0.25 : 0.25), Double(y) + (k < 2 ? -0.25 : 0.25))
                 guard let h = lens.floorHit(q, c, floorY: 0) else { s.0 += 90; s.1 += 128; s.2 += 128; continue }
                 let dx = h.x - n.x, dz = h.z - n.z, a = dx * cos(yaw) - dz * sin(yaw), b = dx * sin(yaw) + dz * cos(yaw)
-                if !hidden, abs(a) < 0.125, abs(b) < 0.045 { s.0 += abs(b + 0.01) < 0.008 ? 120 : 32; s.1 += 127; s.2 += 130 }
-                else if !hidden, abs(a) < 0.018, b > 0, b < 0.5 { s.0 += 45; s.1 += 130; s.2 += 129 }
+                if !hidden, abs(a) < 0.125, abs(b) < 0.045 { s.0 += abs(b + 0.01) < 0.008 ? min(255, noz + (noz < 80 ? 88 : 18)) : noz; s.1 += 127; s.2 += 130 }
+                else if !hidden, abs(a) < 0.018, b > 0, b < 0.5 { s.0 += noz + 13; s.1 += 130; s.2 += 129 }
                 else { s.0 += 150 + 70 * (Self.noise(h.x * 14 + h.z * 9, h.z * 45) - 0.5) + 40 * (Self.noise(h.x * 70, h.z * 70) - 0.5); s.1 += 118; s.2 += 136 }
             }
             let i = (y * Self.W + x) * 3, g = (Self.hash(x &+ frame &* 977, y &+ frame &* 131) - 0.5) * 14
@@ -44,8 +46,8 @@ struct Scene {
 }
 
 final class CoreTests: XCTestCase {
-    func run(hand: Double, seconds: Double, hidden: ClosedRange<Double>? = nil, trouble: ClosedRange<Double>? = nil, still: ClosedRange<Double>? = nil, yaw: Double = 0) -> (CleaningRun, [Double], [Double], V3) {
-        let sc = Scene(); var r = CleaningRun(), errors: [Double] = [], angles: [Double] = []
+    func run(hand: Double, seconds: Double, hidden: ClosedRange<Double>? = nil, trouble: ClosedRange<Double>? = nil, still: ClosedRange<Double>? = nil, yaw: Double = 0, noz: Double = 32) -> (CleaningRun, [Double], [Double], V3) {
+        var sc = Scene(); sc.noz = noz; var r = CleaningRun(), errors: [Double] = [], angles: [Double] = []
         let s0 = Scene.step(0, hand: hand), e = V3(cos(s0.yaw) * 0.125, 0, -sin(s0.yaw) * 0.125)
         let im = sc.render(s0.pose, nozzle: s0.n, yaw: s0.yaw, gain: 1, hidden: false, frame: 0)
         let c = r.calibrate(sc.lens.project(s0.n - e, s0.pose)!, sc.lens.project(s0.n + e, s0.pose)!, image: im, pose: s0.pose, lens: sc.lens, floorY: 0)
@@ -68,9 +70,39 @@ final class CoreTests: XCTestCase {
     func testHandHeld() { let (r, e, a, _) = run(hand: 1, seconds: 18); show("à la main", r, e, a); XCTAssertLessThan(e[e.count * 95 / 100], 4); XCTAssertGreaterThan(r.seen / r.time, 0.9); XCTAssertEqual(r.events.count, 0) }
     /// Le défaut de la version web : aspirateur immobile et téléphone qui bouge ne doit pas couper le suivi.
     func testStillNozzleMovingPhone() { let (r, e, a, _) = run(hand: 0, seconds: 12, still: 4...12); show("aspirateur immobile", r, e, a); XCTAssertLessThan(e[e.count * 95 / 100], 3); XCTAssertGreaterThan(r.seen / r.time, 0.95) }
-    func testHiddenNozzlePausesAndResumes() {
+    /// Embout caché 3,5 s : la trace continue à sa dernière place connue, sans arrêt, puis le suivi reprend.
+    func testHiddenNozzleIsEstimated() {
         let (r, e, a, _) = run(hand: 0, seconds: 14, hidden: 5...8.5); show("embout caché", r, e, a)
-        XCTAssertEqual(r.events.filter { $0.pause == .nozzle }.count, 1); XCTAssertTrue(r.events.allSatisfy { $0.recovered }); XCTAssertNil(r.pause)
+        XCTAssertEqual(r.events.count, 0); XCTAssertEqual(r.estimated, 3.5, accuracy: 0.6); XCTAssertTrue(r.tracked)
+    }
+    /// Tenu à la main, embout caché 4 s : il est retrouvé ensuite.
+    func testHandHeldReacquire() {
+        let (r, e, a, _) = run(hand: 1, seconds: 16, hidden: 5...9); show("caché, à la main", r, e, a)
+        XCTAssertTrue(r.tracked); XCTAssertLessThan(e[e.count * 95 / 100], 8)
+    }
+    /// Embout gris sur sol clair veiné : peu de contraste.
+    func testLowContrast() {
+        let (r, e, a, _) = run(hand: 0.5, seconds: 14, noz: 118); show("sol peu contrasté", r, e, a)
+        XCTAssertEqual(r.events.count, 0); XCTAssertLessThan(e[e.count * 95 / 100], 8)
+    }
+    /// L'embout gardé d'une partie à l'autre est retrouvé sans toucher l'écran, ailleurs dans l'image.
+    func testNozzleMemory() {
+        let sc = Scene(); var r = CleaningRun()
+        let s0 = Scene.step(0, hand: 0), e = V3(cos(s0.yaw) * 0.125, 0, -sin(s0.yaw) * 0.125)
+        _ = r.calibrate(sc.lens.project(s0.n - e, s0.pose)!, sc.lens.project(s0.n + e, s0.pose)!, image: sc.render(s0.pose, nozzle: s0.n, yaw: s0.yaw, gain: 1, hidden: false, frame: 0), pose: s0.pose, lens: sc.lens, floorY: 0)
+        let m = r.memory!
+        var s1 = Scene.step(3, hand: 0); s1.pose.p = s1.pose.p + V3(0.08, 0.15, 0.05)   // téléphone un peu plus haut et décalé
+        var q = CleaningRun()
+        let found = q.find(m, image: sc.render(s1.pose, nozzle: s1.n, yaw: s1.yaw, gain: 1.1, hidden: false, frame: 9), pose: s1.pose, lens: sc.lens, floorY: 0)
+        XCTAssertNotNil(found); XCTAssertEqual(q.nozzle?.at.flat(to: s1.n) ?? 9, 0, accuracy: 0.04); XCTAssertEqual(q.width, 0.25, accuracy: 0.03)
+        print(String(format: "MESURE embout retrouvé : écart %.1f cm, largeur %.0f cm", (q.nozzle?.at.flat(to: s1.n) ?? 9) * 100, q.width * 100))
+        var z = CleaningRun()
+        XCTAssertNil(z.find(m, image: sc.render(s1.pose, nozzle: s1.n, yaw: s1.yaw, gain: 1, hidden: true, frame: 9), pose: s1.pose, lens: sc.lens, floorY: 0))
+    }
+    func testPasses() {
+        var t = Trail(); let go = { (tt: inout Trail, time: Double) in tt.paint(from: V3(0.01, 0, 0.01), to: V3(0.01, 0, 1.0), dx: 1, dz: 0, width: 0.25, time: time) }
+        go(&t, 0); XCTAssertEqual(t.done, 0); go(&t, 0.2); XCTAssertEqual(t.done, 0)      // rester sur place ne compte pas
+        go(&t, 2); XCTAssertEqual(t.done, t.count); XCTAssertEqual(t.doneArea, t.area, accuracy: 1e-9)
     }
     func testTrackingTroubleIsLogged() {
         let (r, _, _, o) = run(hand: 0, seconds: 6, trouble: 2...3); XCTAssertEqual(r.events.count, 1); XCTAssertEqual(r.events[0].duration, 1, accuracy: 0.1)
@@ -96,7 +128,17 @@ final class CoreTests: XCTestCase {
 }
 
 final class RoomTests: XCTestCase {
-    func strip(_ x0: Double, _ x1: Double) -> Trail { var t = Trail(); t.paint(from: V3(x0, 0, 0.01), to: V3(x1, 0, 0.01), dx: 0, dz: 1, width: 0.3); return t }
+    func strip(_ x0: Double, _ x1: Double, passes: Int = 2) -> Trail {
+        var t = Trail(); for k in 0..<passes { t.paint(from: V3(x0, 0, 0.01), to: V3(x1, 0, 0.01), dx: 0, dz: 1, width: 0.3, time: Double(k) * 2) }; return t
+    }
+    /// Un seul passage : jaune pendant la partie, puis à refaire (rouge) les jours suivants.
+    func testSinglePass() {
+        let c = RoomPlan.classify(days: [], trail: strip(0.01, 1, passes: 1), today: 50)
+        XCTAssertEqual(c.summary.today, 0); XCTAssertEqual(c.summary.once, c.summary.known); XCTAssertEqual(c.summary.percent, 0)
+        var p = RoomPlan(name: "Couloir", created: 0, startDir: 0); p.merge(strip(0.01, 1, passes: 1), day: 50)
+        let d = RoomPlan.classify(days: p.dense(), trail: nil, today: 51)
+        XCTAssertEqual(d.summary.forgotten, d.summary.known); XCTAssertGreaterThan(d.summary.known, 0)
+    }
     func testMergeClassifyAndForget() {
         var p = RoomPlan(name: "Salon", created: 0, startDir: 0.3)
         p.merge(strip(0.01, 1.99), day: 100)                 // il y a 10 jours : 2 m
