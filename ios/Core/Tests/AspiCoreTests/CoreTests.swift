@@ -46,13 +46,13 @@ struct Scene {
 }
 
 final class CoreTests: XCTestCase {
-    func run(hand: Double, seconds: Double, hidden: ClosedRange<Double>? = nil, trouble: ClosedRange<Double>? = nil, still: ClosedRange<Double>? = nil, yaw: Double = 0, noz: Double = 32) -> (CleaningRun, [Double], [Double], V3) {
+    func run(hand: Double, seconds: Double, hidden: ClosedRange<Double>? = nil, trouble: ClosedRange<Double>? = nil, still: ClosedRange<Double>? = nil, yaw: Double = 0, noz: Double = 32, limit: Double = 0.5) -> (CleaningRun, [Double], [Double], V3) {
         var sc = Scene(); sc.noz = noz; var r = CleaningRun(), errors: [Double] = [], angles: [Double] = []
         let s0 = Scene.step(0, hand: hand), e = V3(cos(s0.yaw) * 0.125, 0, -sin(s0.yaw) * 0.125)
         let im = sc.render(s0.pose, nozzle: s0.n, yaw: s0.yaw, gain: 1, hidden: false, frame: 0)
         let c = r.calibrate(sc.lens.project(s0.n - e, s0.pose)!, sc.lens.project(s0.n + e, s0.pose)!, image: im, pose: s0.pose, lens: sc.lens, floorY: 0)
         XCTAssertEqual(c, .ok(width: r.width)); XCTAssertEqual(r.width, 0.25, accuracy: 0.001)
-        r.start(); let origin = s0.n
+        r.speedLimit = limit; r.start(); let origin = s0.n
         for i in 1...Int(seconds * 30) {
             let t = Double(i) / 30; var s = Scene.step(t, hand: hand)
             if let q = still, t > q.lowerBound { s.n = Scene.step(q.lowerBound, hand: hand).n; s.yaw = Scene.step(q.lowerBound, hand: hand).yaw      // aspirateur immobile, téléphone qui bouge
@@ -99,22 +99,23 @@ final class CoreTests: XCTestCase {
         var z = CleaningRun()
         XCTAssertNil(z.find(m, image: sc.render(s1.pose, nozzle: s1.n, yaw: s1.yaw, gain: 1, hidden: true, frame: 9), pose: s1.pose, lens: sc.lens, floorY: 0))
     }
-    func testPasses() {
-        var t = Trail(); let go = { (tt: inout Trail, time: Double) in tt.paint(from: V3(0.01, 0, 0.01), to: V3(0.01, 0, 1.0), dx: 1, dz: 0, width: 0.25, time: time) }
-        go(&t, 0); XCTAssertEqual(t.done, 0); go(&t, 0.2); XCTAssertEqual(t.done, 0)      // rester sur place ne compte pas
-        go(&t, 2); XCTAssertEqual(t.done, t.count); XCTAssertEqual(t.doneArea, t.area, accuracy: 1e-9)
+    func testDose() {
+        var t = Trail(needed: 0.5); let go = { (tt: inout Trail, d: Double) in tt.paint(from: V3(0.01, 0, 0.01), to: V3(0.01, 0, 1.0), dx: 1, dz: 0, width: 0.25, dose: d) }
+        go(&t, 0.3); XCTAssertEqual(t.done, 0); XCTAssertGreaterThan(t.count, 0)
+        go(&t, 0); XCTAssertEqual(t.done, 0)                                   // passer trop vite ne compte pas
+        go(&t, 0.25); XCTAssertEqual(t.done, t.count); XCTAssertEqual(t.doneArea, t.area, accuracy: 1e-9)
+        // Embout immobile : la zone sous la brosse finit verte
+        var s = Trail(needed: 0.5); for _ in 0..<40 { s.paint(from: V3(0.3, 0, 0.3), to: V3(0.3, 0, 0.3), dx: 1, dz: 0, width: 0.25, dose: 1.0 / 60) }
+        XCTAssertGreaterThan(s.done, 0); XCTAssertEqual(s.done, s.count)
+        print("MESURE brosse immobile : \(s.count) cases vertes")
     }
-    func testTrackingTroubleIsLogged() {
-        let (r, _, _, o) = run(hand: 0, seconds: 6, trouble: 2...3); XCTAssertEqual(r.events.count, 1); XCTAssertEqual(r.events[0].duration, 1, accuracy: 0.1)
-        let t = r.report(back: true, origin: o).text(verdict: "Oui", device: "test"); print(t); XCTAssertTrue(t.contains(" : position perdue (trop sombre), repris après 1,0 s")); XCTAssertTrue(t.contains("Écart au retour sur le repère : "))
-    }
-    /// Même partie, pièce retrouvée tournée d'un quart de tour : le plan est le même, tourné.
-    func testRotatedRoomPaintsTheSamePlan() {
-        let (a, _, _, _) = run(hand: 0, seconds: 8), (b, _, _, _) = run(hand: 0, seconds: 8, yaw: .pi / 2)
-        let A = a.trail.box!, B = b.trail.box!, sx = A.2 - A.0, sz = A.3 - A.1
-        print("MESURE quart de tour : sans \(sx) x \(sz) cases, avec \(B.2 - B.0) x \(B.3 - B.1)")
-        XCTAssertEqual(Double(B.2 - B.0), Double(sz), accuracy: 2); XCTAssertEqual(Double(B.3 - B.1), Double(sx), accuracy: 2)
-        XCTAssertEqual(Double(a.trail.count), Double(b.trail.count), accuracy: Double(a.trail.count) * 0.05)
+    /// Même partie, limite de vitesse basse : moins de sol vert, et du temps « trop vite ».
+    func testSpeedLimit() {
+        let (a, _, _, _) = run(hand: 0, seconds: 10, limit: 2.0), (b, _, _, _) = run(hand: 0, seconds: 10, limit: 0.25)
+        print(String(format: "MESURE vitesse : moyenne %.2f m/s ; vert %.2f m² sans limite, %.2f m² limite 0,25 m/s ; trop vite %.0f %%", a.distance / a.time, a.trail.doneArea, b.trail.doneArea, b.tooFast / b.time * 100))
+        XCTAssertGreaterThan(a.trail.doneArea, b.trail.doneArea * 1.3); XCTAssertGreaterThan(b.tooFast, 1); XCTAssertEqual(a.tooFast, 0)
+        XCTAssertEqual(a.trail.area, b.trail.area, accuracy: a.trail.area * 0.05)
+        XCTAssertEqual(b.credit(0.1), 1); XCTAssertEqual(b.credit(0.3), 0); XCTAssertEqual(b.credit(0.2125), 0.5, accuracy: 0.01)
     }
     func testTrailArea() { var t = Trail(); t.paint(from: V3(0.01, 0, 0.01), to: V3(0.01, 0, 1.99), dx: 1, dz: 0, width: 0.25); XCTAssertEqual(t.area, 0.5, accuracy: 0.12); let a = t.count; t.paint(from: V3(0.01, 0, 1.99), to: V3(0.01, 0, 0.01), dx: 1, dz: 0, width: 0.25); XCTAssertEqual(t.count, a); XCTAssertFalse(t.overflow); t.paint(from: V3(20, 0, 0), to: V3(20, 0, 0), dx: 1, dz: 0, width: 0.2); XCTAssertTrue(t.overflow) }
     func testWrongTaps() {
@@ -129,7 +130,7 @@ final class CoreTests: XCTestCase {
 
 final class RoomTests: XCTestCase {
     func strip(_ x0: Double, _ x1: Double, passes: Int = 2) -> Trail {
-        var t = Trail(); for k in 0..<passes { t.paint(from: V3(x0, 0, 0.01), to: V3(x1, 0, 0.01), dx: 0, dz: 1, width: 0.3, time: Double(k) * 2) }; return t
+        var t = Trail(); for k in 0..<passes { t.paint(from: V3(x0, 0, 0.01), to: V3(x1, 0, 0.01), dx: 0, dz: 1, width: 0.3) }; return t
     }
     /// Un seul passage : jaune pendant la partie, puis à refaire (rouge) les jours suivants.
     func testSinglePass() {

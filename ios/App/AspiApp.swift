@@ -20,6 +20,7 @@ import SwiftUI
 struct IntroView: View {
     @ObservedObject var ar: ARController
     @State private var toDelete: RoomPlan?
+    @State private var settings = false
     private let steps = ["Tiens le téléphone contre le manche, écran vers toi, caméra vers le sol.", "Cadre l'embout en entier à l'écran. Ta main et le tube ne doivent pas le cacher.", "Allume bien la pièce."]
     private func last(_ p: RoomPlan) -> String {
         guard let d = p.lastDay else { return "jamais aspirée" }
@@ -44,7 +45,9 @@ struct IntroView: View {
                 }
             }
             Button("NOUVELLE PIÈCE") { ar.begin() }.buttonStyle(ArcadeButton(kind: ar.rooms.isEmpty ? .main : .plain))
+            Button("Réglages") { settings = true }.font(.strong).foregroundStyle(Color.dim).frame(minHeight: 44)
         }.foregroundStyle(Color.ink).padding(20)
+        .sheet(isPresented: $settings) { SettingsView(ar: ar) }
         .confirmationDialog("Supprimer \(toDelete?.name ?? "") ?", isPresented: Binding(get: { toDelete != nil }, set: { if !$0 { toDelete = nil } }), titleVisibility: .visible) {
             Button("Supprimer la pièce et son plan", role: .destructive) { if let p = toDelete { ar.delete(p) }; toDelete = nil }
         } message: { Text("Son plan et ses dates de passage seront effacés. Ça ne peut pas être annulé.") }
@@ -59,7 +62,14 @@ struct RunView: View {
             VStack(spacing: 12) {
                 HStack(alignment: .top) {
                     VStack(alignment: .leading, spacing: 4) {
-                        if ar.stage == .run { Text(ar.clock).font(.pixel(18)).foregroundStyle(Color.gold) }
+                        if ar.stage == .run {
+                            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                                Text(ar.clock).font(.pixel(18)).foregroundStyle(Color.gold)
+                                Text(String(format: "%.1f m/s", ar.speed).replacingOccurrences(of: ".", with: ",")).font(.strong)
+                                    .foregroundStyle(ar.speed > ar.speedLimit ? Color.hot : ar.speed > ar.speedLimit * 0.7 ? Color.gold : Color.mint)
+                                    .accessibilityLabel("Vitesse")
+                            }
+                        }
                         Text(ar.status).font(.strong)
                     }.padding(12).background(RoundedRectangle(cornerRadius: 10).fill(ar.alert ? Color(red: 0.49, green: 0.07, blue: 0.15) : Color.base.opacity(0.88)))
                     Spacer()
@@ -67,6 +77,11 @@ struct RunView: View {
                 }
                 if ar.controlsOnTop { controls }
                 Spacer()
+                if ar.tooFast && ar.stage == .run {
+                    Text("TROP VITE").font(.pixel(28)).foregroundStyle(Color.hot).padding(.horizontal, 18).padding(.vertical, 12)
+                        .background(RoundedRectangle(cornerRadius: 12).fill(Color.base.opacity(0.9))).accessibilityLabel("Trop vite, ralentis")
+                    Spacer()
+                }
                 if !ar.controlsOnTop { controls }
             }.foregroundStyle(Color.ink).padding(14)
         }
@@ -120,7 +135,7 @@ struct ReportView: View {
             VStack(alignment: .leading, spacing: 18) {
                 Text("Bilan").font(.pixel(21)).foregroundStyle(Color.gold)
                 if let m = ar.bigMap { Image(uiImage: m).resizable().interpolation(.none).aspectRatio(1, contentMode: .fit).clipShape(RoundedRectangle(cornerRadius: 12)).accessibilityLabel("Plan de la zone aspirée") }
-                Text("Vert : aspiré aujourd'hui (2 passages). Jaune : un seul passage, à repasser. Gris : fait ces 7 derniers jours. Rouge : oublié ou à refaire. Point rouge : départ, point jaune : arrivée.").font(.text).foregroundStyle(Color.dim)
+                Text("Vert : assez aspiré aujourd'hui. Jaune : passé trop vite ou pas assez longtemps, à repasser. Gris : fait ces 7 derniers jours. Rouge : oublié ou à refaire. Point rouge : départ, point jaune : arrivée.").font(.text).foregroundStyle(Color.dim)
                 if ar.room == nil && ar.stage == .report {
                     VStack(alignment: .leading, spacing: 12) {
                         Text("Enregistrer cette pièce").font(.pixel(13)).foregroundStyle(Color.mint)
@@ -164,5 +179,28 @@ struct RoomRow: View {
             }.foregroundStyle(Color.ink)
             Button(action: remove) { Image(systemName: "trash").frame(width: 48, height: 64) }.foregroundStyle(Color.dim).accessibilityLabel("Supprimer \(room.name)")
         }
+    }
+}
+
+struct SettingsView: View {
+    @ObservedObject var ar: ARController
+    @Environment(\.dismiss) private var dismiss
+    private func f(_ v: Double, _ unit: String) -> String { String(format: "%.1f ", v).replacingOccurrences(of: ".", with: ",") + unit }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 22) {
+            Text("Réglages").font(.pixel(21)).foregroundStyle(Color.gold)
+            VStack(alignment: .leading, spacing: 8) {
+                HStack { Text("Vitesse maximum").font(.strong); Spacer(); Text(f(ar.speedLimit, "m/s")).font(.strong).foregroundStyle(Color.gold) }
+                Slider(value: $ar.speedLimit, in: 0.2...1.2, step: 0.1).tint(Color.mint).accessibilityLabel("Vitesse maximum")
+                Text("Plus vite que ça, le passage ne compte pas et la zone reste jaune.").font(.text).foregroundStyle(Color.dim)
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                HStack { Text("Temps pour une zone verte").font(.strong); Spacer(); Text(f(ar.needed, "s")).font(.strong).foregroundStyle(Color.gold) }
+                Slider(value: $ar.needed, in: 0.2...2.0, step: 0.1).tint(Color.mint).accessibilityLabel("Temps pour une zone verte")
+                Text("Temps passé sous la brosse, en un ou plusieurs passages. Plus il est long, plus il faut prendre son temps.").font(.text).foregroundStyle(Color.dim)
+            }
+            Spacer()
+            Button("OK") { dismiss() }.buttonStyle(ArcadeButton(kind: .ok))
+        }.foregroundStyle(Color.ink).padding(22).background(Color.base.ignoresSafeArea()).preferredColorScheme(.dark)
     }
 }
