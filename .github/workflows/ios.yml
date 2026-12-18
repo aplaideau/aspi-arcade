@@ -13,7 +13,9 @@ jobs:
       - name: Tests de la logique
         run: cd ios/Core && swift test -c release -Xswiftc -enable-testing 2>&1 | tee /tmp/tests.txt | grep -E "MESURE|error|Executed|failed"; exit ${PIPESTATUS[0]}
       - name: Projet Xcode
-        run: brew install xcodegen >/dev/null && cd ios && xcodegen generate && xcodebuild -version
+        run: |
+          curl -sSL -o /tmp/xcodegen.zip https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip
+          unzip -q /tmp/xcodegen.zip -d /tmp/xg && cd ios && /tmp/xg/xcodegen/bin/xcodegen generate && xcodebuild -version
       - name: Captures d'écran (simulateur)
         run: |
           cd ios
