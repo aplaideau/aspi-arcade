@@ -11,7 +11,7 @@ struct ARContainer: UIViewRepresentable {
 
 /// Relie ARKit (position du téléphone, sol) à la logique d'AspiCore, et dessine la trace dans la pièce.
 final class ARController: NSObject, ObservableObject, ARSessionDelegate {
-    enum Stage { case intro, scan, aim, ready, run, finish, report }
+    enum Stage { case intro, relocate, scan, aim, ready, run, finish, report }
     @Published var stage = Stage.intro
     @Published var status = ""
     @Published var clock = "0:00"
@@ -26,11 +26,23 @@ final class ARController: NSObject, ObservableObject, ARSessionDelegate {
     @Published var bigMap: UIImage?
     @Published var error: String?
     @Published var report: CleaningRun.Report?
+    @Published var rooms: [RoomPlan] = []
+    @Published private(set) var room: RoomPlan?
+    @Published var relocSlow = false
+    @Published private(set) var manual = false
+    @Published var saveNote: String?
+    @Published var mapNote: String?
+    @Published var mapReady = false
     let view = ARSCNView()
 
     private let small = (w: 160, h: 120)
     private var run = CleaningRun()
-    private var floorID: UUID?, floorY: Double?, mark: ARAnchor?, origin = V3(0, 0, 0)
+    private var floorID: UUID?, floorY: Double?, mark: ARAnchor?, markPos = V3(0, 0, 0)
+    // Repère de la pièce : son plan est dessiné à partir de là
+    private var piece: ARAnchor?, origin = V3(0, 0, 0), yaw = 0.0, relocStart = 0.0
+    private var roomDays: [Int32] = [], today = RoomPlan.day(Date()), grid: [UInt8] = [], summary: RoomPlan.Summary?, box: (Int, Int, Int, Int)?
+    private var pendingMap: ARWorldMap?, newRoomDir = 0.0
+    private let store = RoomStore()
     private var firstTap: Pt?, tapNode: SCNNode?, frameNo = 0, scanStart = 0.0, floorSince: Double?, painted = -1
     private let trailNode = SCNNode(), dots = SCNNode(), bar = SCNNode(), cross = SCNNode()
     private let cells = SCNMaterial()
@@ -41,37 +53,84 @@ final class ARController: NSObject, ObservableObject, ARSessionDelegate {
         view.automaticallyUpdatesLighting = false
         view.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tap)))
         buildNodes()
+        rooms = store.list()
     }
 
     // MARK: Déroulement
 
-    func begin() {
+    /// `room` nil : nouvelle pièce. `manualRealign` : on n'utilise pas la carte, l'utilisateur se recale sur le départ.
+    func begin(_ room: RoomPlan? = nil, manualRealign: Bool = false) {
         error = nil
         guard ARWorldTrackingConfiguration.isSupported else { error = "Cet iPhone ne gère pas la réalité augmentée."; return }
         AVCaptureDevice.requestAccess(for: .video) { ok in DispatchQueue.main.async {
             guard ok else { self.error = "La caméra est bloquée. Autorise-la dans Réglages > Aspi Arcade, puis réessaie."; return }
-            self.run = CleaningRun(); self.floorID = nil; self.floorY = nil; self.mark = nil; self.floorSince = nil; self.scanStart = 0; self.painted = -1
-            self.resetTaps(); self.map = nil; self.slowScan = false; self.controlsOnTop = false; self.cells.diffuse.contents = UIColor.clear
+            self.run = CleaningRun(); self.floorID = nil; self.floorY = nil; self.mark = nil; self.piece = nil; self.floorSince = nil; self.scanStart = 0; self.painted = -1
+            self.resetTaps(); self.map = nil; self.slowScan = false; self.relocSlow = false; self.controlsOnTop = false; self.cells.diffuse.contents = UIColor.clear
+            self.room = room; self.today = RoomPlan.day(Date()); self.roomDays = room?.dense() ?? []; self.pendingMap = nil; self.saveNote = nil; self.mapNote = nil; self.mapReady = false
+            self.refreshGrid()
             for n in [self.trailNode, self.dots, self.bar, self.cross] { n.isHidden = true }
             let c = ARWorldTrackingConfiguration(); c.planeDetection = [.horizontal]; c.worldAlignment = .gravity; c.isLightEstimationEnabled = false
+            let saved = room != nil && !manualRealign ? self.store.map(room!) : nil
+            c.initialWorldMap = saved
+            self.manual = room != nil && saved == nil
             self.view.session.run(c, options: [.resetTracking, .removeExistingAnchors])
             UIApplication.shared.isIdleTimerDisabled = true
-            self.status = "Je cherche le sol"; self.alert = false; self.stage = .scan
+            self.alert = false; self.relocStart = 0
+            if saved != nil { self.status = "Je reconnais la pièce"; self.stage = .relocate } else { self.status = "Je cherche le sol"; self.stage = .scan }
         } }
     }
+    func realignByHand() { begin(room, manualRealign: true) }
+    func delete(_ p: RoomPlan) { store.delete(p); rooms = store.list() }
+    func progress(of p: RoomPlan) -> RoomPlan.Summary { RoomPlan.classify(days: p.dense(), trail: nil, today: RoomPlan.day(Date())).summary }
     func cancel() { halt(); stage = .intro }
     private func halt() { view.session.pause(); UIApplication.shared.isIdleTimerDisabled = false; run.stop() }
     func accept() { controlsOnTop = false; stage = .ready }
     func start() {
         guard let n = run.nozzle, let y = floorY else { return }
         var t = matrix_identity_float4x4; t.columns.3 = SIMD4(Float(n.at.x), Float(y), Float(n.at.z), 1)
-        let a = ARAnchor(name: "repere", transform: t); view.session.add(anchor: a); mark = a; origin = V3(n.at.x, y, n.at.z)
+        let a = ARAnchor(name: "repere", transform: t); view.session.add(anchor: a); mark = a; markPos = V3(n.at.x, y, n.at.z)
+        if piece == nil {
+            // Nouvelle pièce : son repère est ce départ. Pièce non reconnue : on la recale sur le sens du tout premier départ.
+            let worldDir = atan2(n.dz, n.dx)
+            let turn = room.map { $0.startDir - worldDir } ?? 0
+            newRoomDir = worldDir
+            let c = Float(cos(turn)), sn = Float(sin(turn))
+            var m = matrix_identity_float4x4
+            m.columns.0 = SIMD4(c, 0, -sn, 0); m.columns.2 = SIMD4(sn, 0, c, 0); m.columns.3 = t.columns.3
+            let p = ARAnchor(name: "piece", transform: m); view.session.add(anchor: p); piece = p
+            origin = markPos; yaw = turn
+        }
         run.start(); trailNode.isHidden = false; cross.isHidden = false; dots.isHidden = true; stage = .run
     }
     func finish(back: Bool) {
-        report = run.report(back: back, origin: origin)
-        bigMap = plan(700, scale: true); halt(); stage = .report
+        refreshGrid()
+        var extra: [(String, String)] = []
+        if let sm = summary {
+            extra.append(("Pièce", room?.name ?? "nouvelle"))
+            if room != nil { extra.append(("Fait aujourd'hui", "\(sm.percent) % du sol connu")) }
+            if sm.forgotten > 0 { extra.append(("Oublié depuis 7 jours ou plus", m2(RoomPlan.Summary.area(sm.forgotten)))) }
+        }
+        report = run.report(back: back, origin: markPos).adding(extra)
+        bigMap = plan(700, scale: true)
+        let quality = view.session.currentFrame?.worldMappingStatus
+        if quality != .mapped && quality != .extending { mapNote = "La pièce a été peu filmée : la prochaine fois, je risque de ne pas la reconnaître. Filme aussi les murs et les meubles en jouant." }
+        run.stop(); stage = .report
+        if let m = mark { view.session.remove(anchor: m) }
+        // La carte de la pièce, pour la reconnaître la prochaine fois
+        view.session.getCurrentWorldMap { map, _ in DispatchQueue.main.async {
+            self.pendingMap = map; self.mapReady = true; self.halt()
+            if self.room != nil { self.saveRoom(name: nil) }
+        } }
     }
+    /// Pièce déjà connue : on ajoute la partie. Nouvelle pièce : on l'enregistre sous ce nom.
+    func saveRoom(name: String?) {
+        var p = room ?? RoomPlan(name: name ?? "Pièce", created: Date().timeIntervalSince1970, startDir: newRoomDir)
+        if let n = name { p.name = n }
+        p.merge(run.trail, day: today)
+        do { try store.save(p, map: pendingMap); room = p; rooms = store.list(); saveNote = "\(p.name) est enregistré. Choisis-le la prochaine fois pour continuer son plan." }
+        catch { saveNote = "Je n'ai pas pu enregistrer la pièce : \(error.localizedDescription)" }
+    }
+    private func m2(_ v: Double) -> String { String(format: "%.1f m²", v).replacingOccurrences(of: ".", with: ",") }
     var deviceText: String { "iOS \(UIDevice.current.systemVersion), appli \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?")" }
 
     private func resetTaps() { firstTap = nil; tapNode?.removeFromParentNode(); tapNode = nil; calibrated = false; seen = false; bar.isHidden = true; run.clearNozzle(); hint = "Pose l'aspirateur, puis touche un bout de l'embout à l'écran, et ensuite l'autre bout." }
@@ -109,7 +168,20 @@ final class ARController: NSObject, ObservableObject, ARSessionDelegate {
         let now = f.timestamp; frameNo += 1
         let trouble = Self.trouble(f.camera.trackingState)
         updateFloor(f)
-        if let id = mark?.identifier, let a = f.anchors.first(where: { $0.identifier == id }) { let c = a.transform.columns.3; origin = V3(Double(c.x), Double(c.y), Double(c.z)) }
+        if let id = mark?.identifier, let a = f.anchors.first(where: { $0.identifier == id }) { let c = a.transform.columns.3; markPos = V3(Double(c.x), Double(c.y), Double(c.z)) }
+        // Repère de la pièce, retrouvé avec la carte ou posé au départ ; ARKit peut l'affiner en cours de route
+        if let p = f.anchors.first(where: { $0.name == "piece" }), trouble == nil || piece != nil {
+            piece = p; let m = p.transform; origin = V3(Double(m.columns.3.x), Double(m.columns.3.y), Double(m.columns.3.z)); yaw = Double(atan2(-m.columns.0.z, m.columns.0.x))
+        }
+        // Les repères de départ des parties précédentes ne servent plus
+        for a in f.anchors where a.name == "repere" && a.identifier != mark?.identifier { session.remove(anchor: a) }
+
+        if stage == .relocate {
+            if relocStart == 0 { relocStart = now }
+            if piece != nil, trouble == nil { stage = .scan; set(\.status, "\(room?.name ?? "Pièce") reconnu") }
+            else { set(\.status, "Je reconnais la pièce"); if now - relocStart > 20 { set(\.relocSlow, true) } }
+            show(floorY ?? 0, trouble); return
+        }
 
         if stage == .scan {
             if scanStart == 0 { scanStart = now }
@@ -120,12 +192,17 @@ final class ARController: NSObject, ObservableObject, ARSessionDelegate {
         }
         guard let y = floorY else { return }
         let image = run.nozzle != nil && frameNo % 2 == 0 ? shrink(f.capturedImage) : nil
-        run.frame(now: now, pose: pose(f), lens: lens(f), floorY: y, origin: origin, image: image, trouble: trouble)
+        run.frame(now: now, pose: pose(f), lens: lens(f), floorY: y, origin: origin, yaw: yaw, image: image, trouble: trouble)
         show(y, trouble)
     }
     private func set<T: Equatable>(_ k: ReferenceWritableKeyPath<ARController, T>, _ v: T) { if self[keyPath: k] != v { self[keyPath: k] = v } }
 
     private func show(_ y: Double, _ trouble: String?) {
+        if piece != nil {
+            trailNode.isHidden = false; trailNode.position = SCNVector3(origin.x, y + 0.003, origin.z); trailNode.eulerAngles.y = Float(yaw)
+            if frameNo % 6 == 0, painted != run.trail.count { painted = run.trail.count; refreshGrid(); cells.diffuse.contents = trailImage() }
+        }
+        if stage == .relocate { return }
         if stage != .run, stage != .finish {
             dots.isHidden = false
             if let c = view.session.currentFrame?.camera.transform.columns.3 { dots.position = SCNVector3((c.x * 4).rounded() / 4, Float(y) + 0.001, (c.z * 4).rounded() / 4) }
@@ -136,14 +213,13 @@ final class ARController: NSObject, ObservableObject, ARSessionDelegate {
         }
         if stage == .aim || stage == .ready { set(\.seen, run.tracked); set(\.status, trouble.map { "Position perdue (\($0))" } ?? "Sol repéré"); set(\.alert, trouble != nil) }
         guard stage == .run || stage == .finish else { return }
-        trailNode.position = SCNVector3(origin.x, y + 0.003, origin.z); cross.position = SCNVector3(origin.x, y + 0.006, origin.z)
+        cross.position = SCNVector3(markPos.x, y + 0.006, markPos.z)
         let t = Int(run.time); set(\.clock, String(format: "%d:%02d", t / 60, t % 60)); set(\.alert, run.pause != nil)
         switch run.pause {
         case .tracking(let w)?: set(\.status, "Position perdue (\(w))")
         case .nozzle?: set(\.status, "Embout non vu")
-        default: set(\.status, String(format: "%.1f m²", run.trail.area).replacingOccurrences(of: ".", with: ","))
+        default: set(\.status, room != nil ? "\(summary?.percent ?? 0) % fait · " + m2(run.trail.area) : m2(run.trail.area))
         }
-        if frameNo % 6 == 0, painted != run.trail.count { painted = run.trail.count; cells.diffuse.contents = trailImage() }
         if frameNo % 12 == 0 { map = plan(236, scale: false) }
     }
 
@@ -213,25 +289,34 @@ final class ARController: NSObject, ObservableObject, ARSessionDelegate {
         for a in [Float.pi / 4, -Float.pi / 4] { let s = SCNNode(geometry: SCNBox(width: 0.14, height: 0.002, length: 0.02, chamferRadius: 0)); s.geometry?.firstMaterial = flat(UIColor(Color.hot)); s.eulerAngles.y = a; cross.addChildNode(s) }
         for (i, n) in [dots, trailNode, cross, bar].enumerated() { n.isHidden = true; n.enumerateHierarchy { c, _ in c.renderingOrder = 10 + i }; view.scene.rootNode.addChildNode(n) }
     }
-    /// Une case = un pixel ; le haut de l'image est le côté -z du repère.
-    private func trailImage(alpha: UInt8 = 140) -> CGImage? {
-        let n = Trail.size; let a = Double(alpha) / 255
+    private func refreshGrid() { let c = RoomPlan.classify(days: roomDays, trail: run.trail, today: today); grid = c.grid; summary = c.summary; box = c.box }
+    /// Couleurs : vert fait aujourd'hui, gris fait ces 7 derniers jours, rouge oublié depuis plus longtemps.
+    private static let colors: [(UInt8, UInt8, UInt8, UInt8)] = [(0, 0, 0, 0), (61, 240, 176, 150), (190, 200, 215, 55), (255, 64, 88, 130)]
+    /// Une case = un pixel ; le haut de l'image est le côté -z du repère de la pièce.
+    private func trailImage(opaque: Bool = false) -> CGImage? {
+        let n = Trail.size
         var px = [UInt8](repeating: 0, count: n * n * 4)
-        for i in 0..<(n * n) where run.trail.cells[i] != 0 { px[i * 4] = UInt8(61 * a); px[i * 4 + 1] = UInt8(240 * a); px[i * 4 + 2] = UInt8(176 * a); px[i * 4 + 3] = alpha }
+        for i in 0..<min(grid.count, n * n) where grid[i] != 0 {
+            let c = Self.colors[Int(grid[i])], a = opaque ? 255 : Double(c.3)
+            px[i * 4] = UInt8(Double(c.0) * a / 255); px[i * 4 + 1] = UInt8(Double(c.1) * a / 255); px[i * 4 + 2] = UInt8(Double(c.2) * a / 255); px[i * 4 + 3] = UInt8(a)
+        }
         guard let d = CGDataProvider(data: Data(px) as CFData) else { return nil }
         return CGImage(width: n, height: n, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: n * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue), provider: d, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
     }
+    /// Plan vu du dessus, dans le repère de la pièce.
     private func plan(_ side: CGFloat, scale: Bool) -> UIImage {
-        let half = Double(Trail.size / 2), here = run.nozzle.map { ($0.at.x - origin.x, $0.at.z - origin.z) } ?? (0, 0)
-        let b = run.trail.box, x0 = min(b.map { (Double($0.0) - half) * Trail.cell } ?? 0, here.0, 0), x1 = max(b.map { (Double($0.2 + 1) - half) * Trail.cell } ?? 0, here.0, 0)
-        let z0 = min(b.map { (Double($0.1) - half) * Trail.cell } ?? 0, here.1, 0), z1 = max(b.map { (Double($0.3 + 1) - half) * Trail.cell } ?? 0, here.1, 0)
+        let half = Double(Trail.size / 2), cell = Trail.cell
+        let here = run.nozzle.map { $0.at.inRoom(origin: origin, yaw: yaw) }.map { ($0.x, $0.z) } ?? (0, 0)
+        let ms = markPos.inRoom(origin: origin, yaw: yaw), start: (Double, Double) = piece != nil ? (ms.x, ms.z) : (0, 0)
+        let x0 = min(box.map { (Double($0.0) - half) * cell } ?? 0, here.0, start.0), x1 = max(box.map { (Double($0.2 + 1) - half) * cell } ?? 0, here.0, start.0)
+        let z0 = min(box.map { (Double($0.1) - half) * cell } ?? 0, here.1, start.1), z1 = max(box.map { (Double($0.3 + 1) - half) * cell } ?? 0, here.1, start.1)
         let span = max(1.5, x1 - x0, z1 - z0) * 1.15, k = Double(side) / span, ox = (x0 + x1 - span) / 2, oz = (z0 + z1 - span) / 2
         let f = UIGraphicsImageRendererFormat(); f.scale = 1; f.opaque = true
         return UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: f).image { c in
             UIColor(Color.panel).setFill(); c.fill(CGRect(x: 0, y: 0, width: side, height: side)); c.cgContext.interpolationQuality = .none
-            if let t = trailImage(alpha: 255) { let w = Double(Trail.size) * Trail.cell; UIImage(cgImage: t).draw(in: CGRect(x: (-w / 2 - ox) * k, y: (-w / 2 - oz) * k, width: w * k, height: w * k)) }
-            func dot(_ x: Double, _ z: Double, _ col: Color) { let r = Double(side) * 0.025; UIColor(col).setFill(); c.cgContext.fillEllipse(in: CGRect(x: (x - ox) * k - r, y: (z - oz) * k - r, width: 2 * r, height: 2 * r)) }
-            dot(0, 0, .hot); dot(here.0, here.1, .gold)
+            if let t = trailImage(opaque: true) { let w = Double(Trail.size) * cell; UIImage(cgImage: t).draw(in: CGRect(x: (-w / 2 - ox) * k, y: (-w / 2 - oz) * k, width: w * k, height: w * k)) }
+            func dot(_ p: (Double, Double), _ col: Color) { let r = Double(side) * 0.025; UIColor(col).setFill(); UIColor.black.setStroke(); let e = CGRect(x: (p.0 - ox) * k - r, y: (p.1 - oz) * k - r, width: 2 * r, height: 2 * r); c.cgContext.fillEllipse(in: e); c.cgContext.setLineWidth(r * 0.3); c.cgContext.strokeEllipse(in: e) }
+            dot(start, .hot); dot(here, .gold)
             if scale { UIColor(Color.ink).setFill(); c.fill(CGRect(x: 28, y: Double(side) - 36, width: k, height: 6)); ("1 m" as NSString).draw(at: CGPoint(x: 28, y: Double(side) - 74), withAttributes: [.font: UIFont(name: "ChakraPetch-Bold", size: 26) ?? .boldSystemFont(ofSize: 26), .foregroundColor: UIColor(Color.ink)]) }
         }
     }
@@ -242,20 +327,34 @@ final class ARController: NSObject, ObservableObject, ARSessionDelegate {
         guard let i = CommandLine.arguments.firstIndex(of: "-demo"), i + 1 < CommandLine.arguments.count else { return }
         #if targetEnvironment(simulator)
         let lens = Lens(fx: 120, fy: 120, cx: 80, cy: 60), name = CommandLine.arguments[i + 1]
-        if name == "intro" { return }
         let began = Date(); defer { NSLog("DEMO %@ prête en %.1f s", name, Date().timeIntervalSince(began)) }
-        // Vue de dessus : l'image factice est unie, l'embout est donc « non vu » après un moment, ce qui montre aussi une interruption
+        // Une pièce déjà aspirée deux fois : il y a 2 jours (gris) et il y a 9 jours (rouge)
+        today = RoomPlan.day(Date())
+        var salon = RoomPlan(id: "demo", name: "Salon", created: 0, startDir: 0)
+        var old = Trail(); old.paint(from: V3(-0.4, 0, -1.9), to: V3(-0.4, 0, 0.3), dx: 1, dz: 0, width: 0.6); salon.merge(old, day: today - 9)
+        var mid = Trail(); mid.paint(from: V3(0.9, 0, -1.9), to: V3(0.9, 0, 0.3), dx: 1, dz: 0, width: 0.9); salon.merge(mid, day: today - 2)
+        var kitchen = RoomPlan(id: "demo2", name: "Cuisine", created: 0, startDir: 0); kitchen.merge(old, day: today - 12)
+        rooms = [kitchen, salon]
+        if name == "intro" { return }
         func pose(_ t: Double) -> Pose { let k = floor(t / 1.5), q = t / 1.5 - k, z = (Int(k) % 2 == 0 ? q : 1 - q) * 1.6; return Pose(right: V3(1, 0, 0), up: V3(0, 0, -1), back: V3(0, 1, 0), p: V3(0.22 * k, 1, -z)) }
         let im = SmallImage(w: 160, h: 120, px: (0..<(160 * 120 * 3)).map { n in let p = n / 3, x = p % 160, y = p / 160; return abs(x - 80) < 16 && abs(y - 60) < 6 ? 40 : UInt8(170 + (x * 7 + y * 13) % 20) })
+        room = name == "save" ? nil : salon; roomDays = room?.dense() ?? []
         floorY = 0; _ = run.calibrate(Pt(65, 60), Pt(95, 60), image: im, pose: pose(0), lens: lens, floorY: 0); run.start()
         for n in 0..<360 { run.frame(now: Double(n) / 30, pose: pose(Double(n) / 30), lens: lens, floorY: 0, origin: V3(0, 0, 0), image: im, trouble: (150..<170).contains(n) ? "sol trop sombre ou trop uni" : nil) }
-        map = plan(236, scale: false); clock = "0:12"; status = String(format: "%.1f m²", run.trail.area).replacingOccurrences(of: ".", with: ","); widthText = "25 cm"; seen = true
+        refreshGrid(); map = plan(236, scale: false); clock = "0:12"; widthText = "25 cm"; seen = true
+        status = room != nil ? "\(summary?.percent ?? 0) % fait · " + m2(run.trail.area) : m2(run.trail.area)
         hint = "Pose l'aspirateur, puis touche un bout de l'embout à l'écran, et ensuite l'autre bout."
         switch name {
+        case "relocate": status = "Je reconnais la pièce"; relocSlow = true; stage = .relocate
         case "aim": calibrated = true; controlsOnTop = true; status = "Sol repéré"; stage = .aim
         case "run": stage = .run
-        case "finish": stage = .finish
-        case "report": report = run.report(back: true, origin: V3(0, 0, 0)); bigMap = plan(700, scale: true); stage = .report
+        case "report", "save":
+            var extra: [(String, String)] = [("Pièce", room?.name ?? "nouvelle")]
+            if let sm = summary, room != nil { extra.append(("Fait aujourd'hui", "\(sm.percent) % du sol connu")); extra.append(("Oublié depuis 7 jours ou plus", m2(RoomPlan.Summary.area(sm.forgotten)))) }
+            report = run.report(back: true, origin: V3(0, 0, 0)).adding(extra); bigMap = plan(700, scale: true)
+            mapReady = true
+            if room != nil { saveNote = "Salon est enregistré. Choisis-le la prochaine fois pour continuer son plan." }
+            stage = .report
         default: break
         }
         #endif

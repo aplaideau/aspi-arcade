@@ -60,8 +60,8 @@ public struct CleaningRun {
     }
 
     /// À chaque image. `image` peut manquer quand on saute une image sur deux ; `trouble` : raison donnée par ARKit, nil si tout va bien.
-    /// `origin` : position actuelle du repère de départ, qu'ARKit peut affiner en cours de route.
-    public mutating func frame(now: Double, pose: Pose, lens: Lens, floorY: Double, origin: V3, image: SmallImage?, trouble: String?) {
+    /// `origin`, `yaw` : repère de la pièce (le plan y est dessiné), qu'ARKit peut affiner en cours de route.
+    public mutating func frame(now: Double, pose: Pose, lens: Lens, floorY: Double, origin: V3, yaw: Double = 0, image: SmallImage?, trouble: String?) {
         let dt = last.map { min(0.25, max(0, now - $0)) } ?? 0; last = now
         if let im = image, tracker != nil {
             tracker!.update(im, scale: scale); tracked = tracker!.ok
@@ -77,7 +77,7 @@ public struct CleaningRun {
         let height = pose.p.y - floorY
         if trouble == nil { heights = heights.map { (min($0.0, height), max($0.1, height)) } ?? (height, height) }
 
-        let here = n.at - origin
+        let here = n.at.inRoom(origin: origin, yaw: yaw), c = cos(yaw), sn = sin(yaw), dx = n.dx * c - n.dz * sn, dz = n.dx * sn + n.dz * c
         var why: Pause?
         if let t = trouble { why = .tracking(t) }
         else if unseen > Self.holdTime { why = .nozzle }
@@ -91,17 +91,18 @@ public struct CleaningRun {
         } else {
             if pause != nil, !events.isEmpty { events[events.count - 1].recovered = true }
             let from = previous ?? here
-            trail.paint(from: from, to: here, dx: n.dx, dz: n.dz, width: width); distance += from.flat(to: here); previous = here
+            trail.paint(from: from, to: here, dx: dx, dz: dz, width: width); distance += from.flat(to: here); previous = here
         }
         pause = why
     }
 
     public struct Report { public let rows: [(String, String)]; public let pauses: [String]
+        public func adding(_ more: [(String, String)]) -> Report { Report(rows: more + rows, pauses: pauses) }
         public func text(verdict: String, device: String) -> String {
             (["Aspi Arcade, essai de l'appli iPhone"] + rows.map { "\($0.0) : \($0.1)" } + pauses + ["Trace collée au sol : \(verdict)", device]).joined(separator: "\n")
         }
     }
-    /// `back` : l'aspirateur a été remis contre le repère de départ.
+    /// `back` : l'aspirateur a été remis contre le repère de départ, situé en `origin`.
     public func report(back: Bool, origin: V3) -> Report {
         func f(_ v: Double, _ d: Int) -> String { String(format: "%.\(d)f", v).replacingOccurrences(of: ".", with: ",") }
         func clock(_ s: Double) -> String { String(format: "%d:%02d", Int(s) / 60, Int(s) % 60) }

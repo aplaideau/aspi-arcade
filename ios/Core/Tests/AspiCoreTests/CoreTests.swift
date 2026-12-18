@@ -44,7 +44,7 @@ struct Scene {
 }
 
 final class CoreTests: XCTestCase {
-    func run(hand: Double, seconds: Double, hidden: ClosedRange<Double>? = nil, trouble: ClosedRange<Double>? = nil, still: ClosedRange<Double>? = nil) -> (CleaningRun, [Double], [Double], V3) {
+    func run(hand: Double, seconds: Double, hidden: ClosedRange<Double>? = nil, trouble: ClosedRange<Double>? = nil, still: ClosedRange<Double>? = nil, yaw: Double = 0) -> (CleaningRun, [Double], [Double], V3) {
         let sc = Scene(); var r = CleaningRun(), errors: [Double] = [], angles: [Double] = []
         let s0 = Scene.step(0, hand: hand), e = V3(cos(s0.yaw) * 0.125, 0, -sin(s0.yaw) * 0.125)
         let im = sc.render(s0.pose, nozzle: s0.n, yaw: s0.yaw, gain: 1, hidden: false, frame: 0)
@@ -56,7 +56,7 @@ final class CoreTests: XCTestCase {
             if let q = still, t > q.lowerBound { s.n = Scene.step(q.lowerBound, hand: hand).n; s.yaw = Scene.step(q.lowerBound, hand: hand).yaw      // aspirateur immobile, téléphone qui bouge
                 let a = t - q.lowerBound; s.pose = Scene.step(q.lowerBound, hand: 0).pose; s.pose.p = s.pose.p + V3(0.1 * sin(a * 2), 0.1 * sin(a), 0.1 * sin(a * 1.5)) }
             let im = sc.render(s.pose, nozzle: s.n, yaw: s.yaw, gain: 1 + 0.12 * sin(t * 0.9), hidden: hidden?.contains(t) ?? false, frame: i)
-            r.frame(now: t, pose: s.pose, lens: sc.lens, floorY: 0, origin: origin, image: im, trouble: trouble?.contains(t) ?? false ? "trop sombre" : nil)
+            r.frame(now: t, pose: s.pose, lens: sc.lens, floorY: 0, origin: origin, yaw: yaw, image: im, trouble: trouble?.contains(t) ?? false ? "trop sombre" : nil)
             if !(hidden?.contains(t) ?? false) { errors.append(r.nozzle!.at.flat(to: s.n) * 100); angles.append(abs(r.nozzle!.dx * -sin(s.yaw) - r.nozzle!.dz * cos(s.yaw))) }
         }
         return (r, errors.sorted(), angles.sorted(), origin)
@@ -76,6 +76,14 @@ final class CoreTests: XCTestCase {
         let (r, _, _, o) = run(hand: 0, seconds: 6, trouble: 2...3); XCTAssertEqual(r.events.count, 1); XCTAssertEqual(r.events[0].duration, 1, accuracy: 0.1)
         let t = r.report(back: true, origin: o).text(verdict: "Oui", device: "test"); print(t); XCTAssertTrue(t.contains(" : position perdue (trop sombre), repris après 1,0 s")); XCTAssertTrue(t.contains("Écart au retour sur le repère : "))
     }
+    /// Même partie, pièce retrouvée tournée d'un quart de tour : le plan est le même, tourné.
+    func testRotatedRoomPaintsTheSamePlan() {
+        let (a, _, _, _) = run(hand: 0, seconds: 8), (b, _, _, _) = run(hand: 0, seconds: 8, yaw: .pi / 2)
+        let A = a.trail.box!, B = b.trail.box!, sx = A.2 - A.0, sz = A.3 - A.1
+        print("MESURE quart de tour : sans \(sx) x \(sz) cases, avec \(B.2 - B.0) x \(B.3 - B.1)")
+        XCTAssertEqual(Double(B.2 - B.0), Double(sz), accuracy: 2); XCTAssertEqual(Double(B.3 - B.1), Double(sx), accuracy: 2)
+        XCTAssertEqual(Double(a.trail.count), Double(b.trail.count), accuracy: Double(a.trail.count) * 0.05)
+    }
     func testTrailArea() { var t = Trail(); t.paint(from: V3(0.01, 0, 0.01), to: V3(0.01, 0, 1.99), dx: 1, dz: 0, width: 0.25); XCTAssertEqual(t.area, 0.5, accuracy: 0.12); let a = t.count; t.paint(from: V3(0.01, 0, 1.99), to: V3(0.01, 0, 0.01), dx: 1, dz: 0, width: 0.25); XCTAssertEqual(t.count, a); XCTAssertFalse(t.overflow); t.paint(from: V3(20, 0, 0), to: V3(20, 0, 0), dx: 1, dz: 0, width: 0.2); XCTAssertTrue(t.overflow) }
     func testWrongTaps() {
         let sc = Scene(), s = Scene.step(0, hand: 0), im = sc.render(s.pose, nozzle: s.n, yaw: 0, gain: 1, hidden: false, frame: 0); var r = CleaningRun()
@@ -85,4 +93,44 @@ final class CoreTests: XCTestCase {
     }
     func testSpeed() { let sc = Scene(), s = Scene.step(0, hand: 0), im = sc.render(s.pose, nozzle: s.n, yaw: 0, gain: 1, hidden: false, frame: 0); var t = NozzleTracker(image: im, center: sc.lens.project(s.n, s.pose)!, half: Pt(18, 0))!
         let a = Date(); for _ in 0..<50 { t.update(im, scale: 1) }; print(String(format: "MESURE temps par image : %.1f ms", Date().timeIntervalSince(a) * 20)) }
+}
+
+final class RoomTests: XCTestCase {
+    func strip(_ x0: Double, _ x1: Double) -> Trail { var t = Trail(); t.paint(from: V3(x0, 0, 0.01), to: V3(x1, 0, 0.01), dx: 0, dz: 1, width: 0.3); return t }
+    func testMergeClassifyAndForget() {
+        var p = RoomPlan(name: "Salon", created: 0, startDir: 0.3)
+        p.merge(strip(0.01, 1.99), day: 100)                 // il y a 10 jours : 2 m
+        p.merge(strip(2.01, 2.99), day: 108)                 // il y a 2 jours : 1 m
+        XCTAssertEqual(p.sessions, 2); XCTAssertEqual(p.lastDay, 108)
+        let a = RoomPlan.classify(days: p.dense(), trail: strip(0.01, 0.99), today: 110)   // aujourd'hui : 1 m, sur une zone oubliée
+        let one = a.summary.known / 4
+        XCTAssertEqual(Double(a.summary.today), Double(one), accuracy: Double(one) * 0.15)
+        XCTAssertEqual(Double(a.summary.recent), Double(one), accuracy: Double(one) * 0.15)
+        XCTAssertEqual(Double(a.summary.forgotten), Double(one), accuracy: Double(one) * 0.15)
+        XCTAssertEqual(Double(a.summary.percent), 25, accuracy: 4)
+        // Rien de neuf aujourd'hui : 0 %, et la zone d'il y a 10 jours compte comme oubliée
+        let b = RoomPlan.classify(days: p.dense(), trail: nil, today: 110)
+        XCTAssertEqual(b.summary.today, 0); XCTAssertEqual(Double(b.summary.forgotten), 2 * Double(one), accuracy: Double(one) * 0.3)
+        XCTAssertNotNil(b.box)
+        // Une partie déjà enregistrée aujourd'hui reste « faite » à la partie suivante
+        p.merge(strip(0.01, 0.99), day: 110)
+        XCTAssertEqual(Double(RoomPlan.classify(days: p.dense(), trail: nil, today: 110).summary.percent), 25, accuracy: 4)
+        print("MESURE pièce : \(a.summary)")
+    }
+    func testSaveAndLoad() throws {
+        var p = RoomPlan(name: "Cuisine", created: 12, startDir: -1.2); p.merge(strip(0.01, 1.5), day: 300)
+        let q = try JSONDecoder().decode(RoomPlan.self, from: JSONEncoder().encode(p))
+        XCTAssertEqual(p, q); XCTAssertEqual(q.dense(), p.dense())
+        XCTAssertEqual(RoomPlan.classify(days: [], trail: nil, today: 1).summary.known, 0)
+    }
+    /// Une pièce retrouvée tournée d'un quart de tour : le même passage doit retomber sur les mêmes cases du plan.
+    func testRoomFrame() {
+        let o = V3(1, 0, 2), yaw = Double.pi / 2
+        let w = V3(1, 0, 2 + 0.8)                              // 80 cm devant, en z dans la pièce
+        let r = w.inRoom(origin: o, yaw: yaw)
+        XCTAssertEqual(r.x, -0.8, accuracy: 1e-9); XCTAssertEqual(r.z, 0, accuracy: 1e-9)
+        // Aller-retour avec la convention SceneKit : x = x' cos + z' sin, z = -x' sin + z' cos
+        let back = V3(o.x + r.x * cos(yaw) + r.z * sin(yaw), 0, o.z - r.x * sin(yaw) + r.z * cos(yaw))
+        XCTAssertEqual(back.x, w.x, accuracy: 1e-9); XCTAssertEqual(back.z, w.z, accuracy: 1e-9)
+    }
 }

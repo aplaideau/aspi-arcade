@@ -46,3 +46,12 @@ public struct Lens {
         return Pt(cx + fx * r.dot(c.right) / depth, cy - fy * r.dot(c.up) / depth)
     }
 }
+
+extension V3 {
+    /// Point de la pièce vu dans le repère d'une pièce enregistrée : origine et rotation autour de la verticale.
+    /// Même convention que SceneKit (eulerAngles.y = yaw).
+    public func inRoom(origin o: V3, yaw: Double) -> V3 {
+        let d = self - o, c = cos(yaw), s = sin(yaw)
+        return V3(d.x * c - d.z * s, d.y, d.x * s + d.z * c)
+    }
+}

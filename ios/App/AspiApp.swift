@@ -18,23 +18,50 @@ import SwiftUI
 
 struct IntroView: View {
     @ObservedObject var ar: ARController
+    @State private var toDelete: RoomPlan?
     private let steps = ["Tiens le téléphone contre le manche, écran vers toi, caméra vers le sol.", "Cadre l'embout en entier à l'écran. Ta main et le tube ne doivent pas le cacher.", "Allume bien la pièce."]
+    private func last(_ p: RoomPlan) -> String {
+        guard let d = p.lastDay else { return "jamais aspirée" }
+        let n = Int(RoomPlan.day(Date()) - d)
+        return n <= 0 ? "aspirée aujourd'hui" : n == 1 ? "aspirée hier" : "aspirée il y a \(n) jours"
+    }
     var body: some View {
-        VStack(spacing: 20) {
+        VStack(spacing: 16) {
             ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
+                VStack(alignment: .leading, spacing: 18) {
                     VStack(spacing: 10) { Text("ASPI").foregroundStyle(Color.gold); Text("ARCADE").foregroundStyle(Color.hot) }
-                        .font(.pixel(44)).minimumScaleFactor(0.6).lineLimit(1).frame(maxWidth: .infinity).padding(.vertical, 24)
-                    Text("Essai du sol").font(.pixel(15)).foregroundStyle(Color.mint)
-                    Text("On vérifie une seule chose : le téléphone retient-il où l'aspirateur est passé ?").font(.text)
+                        .font(.pixel(44)).minimumScaleFactor(0.6).lineLimit(1).frame(maxWidth: .infinity).padding(.vertical, 20)
+                    if !ar.rooms.isEmpty {
+                        Text("Tes pièces").font(.pixel(15)).foregroundStyle(Color.mint)
+                        ForEach(ar.rooms) { p in
+                            let sm = ar.progress(of: p)
+                            HStack(spacing: 12) {
+                                Button { ar.begin(p) } label: {
+                                    HStack {
+                                        VStack(alignment: .leading, spacing: 4) {
+                                            Text(p.name).font(.strong)
+                                            Text("\(last(p)) · \(sm.percent) % fait aujourd'hui").font(.text).foregroundStyle(Color.dim)
+                                        }
+                                        Spacer()
+                                        Text("JOUER").font(.pixel(11)).foregroundStyle(Color.gold)
+                                    }.padding(14).frame(minHeight: 64).background(RoundedRectangle(cornerRadius: 12).fill(Color.panel))
+                                }.foregroundStyle(Color.ink)
+                                Button { toDelete = p } label: { Image(systemName: "trash").frame(width: 48, height: 64) }.foregroundStyle(Color.dim).accessibilityLabel("Supprimer \(p.name)")
+                            }
+                        }
+                    }
+                    Text(ar.rooms.isEmpty ? "Avant de commencer" : "Rappel").font(.pixel(15)).foregroundStyle(Color.mint)
                     ForEach(Array(steps.enumerated()), id: \.offset) { i, s in
                         HStack(alignment: .firstTextBaseline, spacing: 12) { Text("\(i + 1)").font(.pixel(14)).foregroundStyle(Color.gold); Text(s).font(.text) }
                     }
                     if let e = ar.error { Text(e).font(.text).padding(14).frame(maxWidth: .infinity, alignment: .leading).background(RoundedRectangle(cornerRadius: 12).fill(Color.hot.opacity(0.25))) }
                 }
             }
-            Button("COMMENCER") { ar.begin() }.buttonStyle(ArcadeButton(kind: .main))
+            Button("NOUVELLE PIÈCE") { ar.begin() }.buttonStyle(ArcadeButton(kind: ar.rooms.isEmpty ? .main : .plain))
         }.foregroundStyle(Color.ink).padding(20)
+        .confirmationDialog("Supprimer \(toDelete?.name ?? "") ?", isPresented: Binding(get: { toDelete != nil }, set: { if !$0 { toDelete = nil } }), titleVisibility: .visible) {
+            Button("Supprimer la pièce et son plan", role: .destructive) { if let p = toDelete { ar.delete(p) }; toDelete = nil }
+        } message: { Text("Son plan et ses dates de passage seront effacés. Ça ne peut pas être annulé.") }
     }
 }
 
@@ -61,6 +88,9 @@ struct RunView: View {
     @ViewBuilder private var controls: some View {
         VStack(spacing: 12) {
             switch ar.stage {
+            case .relocate:
+                Tip(title: "Je cherche \(ar.room?.name ?? "la pièce").", text: ar.relocSlow ? "Je ne la reconnais pas encore. Tu peux continuer à filmer, ou te recaler à la main sur ton tout premier départ." : "Place-toi près de l'endroit où tu as commencé la dernière fois, puis filme lentement le sol, les murs et les meubles.")
+                if ar.relocSlow { Button("Me recaler à la main") { ar.realignByHand() }.buttonStyle(ArcadeButton()) }
             case .scan: Tip(title: "1. Le sol.", text: ar.slowScan ? "Je ne trouve pas encore le sol. Éloigne un peu le téléphone et balaie doucement la pièce, avec plus de lumière." : "Filme le sol en avançant et reculant doucement. Des points blancs s'y collent quand il est repéré.")
             case .aim:
                 if ar.calibrated {
@@ -68,7 +98,11 @@ struct RunView: View {
                     Button("C'est bien l'embout") { ar.accept() }.buttonStyle(ArcadeButton(kind: .ok)).disabled(!ar.seen)
                 } else { Tip(title: "2. L'embout.", text: ar.hint) }
             case .ready:
-                Tip(title: "3. Le repère.", text: "Mets l'embout contre un endroit facile à retrouver, comme un pied de meuble. Tu y reviendras à la fin.")
+                if ar.manual {
+                    Tip(title: "3. Le recalage.", text: "Mets l'embout exactement là où tu avais démarré la toute première fois dans \(ar.room?.name ?? "cette pièce"), et dans le même sens.")
+                } else {
+                    Tip(title: "3. Le repère.", text: (ar.room != nil ? "Le plan de \(ar.room!.name) est en place au sol. " : "") + "Mets l'embout contre un endroit facile à retrouver, comme un pied de meuble. Tu y reviendras à la fin.")
+                }
                 Button("DÉMARRER") { ar.start() }.buttonStyle(ArcadeButton(kind: .main)).disabled(!ar.seen)
             case .run: Button("Terminer") { ar.stage = .finish }.buttonStyle(ArcadeButton())
             case .finish:
@@ -78,7 +112,9 @@ struct RunView: View {
                 Button("Continuer à aspirer") { ar.stage = .run }.buttonStyle(ArcadeButton())
             default: EmptyView()
             }
-            if ar.stage == .scan || ar.stage == .aim { Button("Annuler") { ar.cancel() }.font(.strong).foregroundStyle(Color.ink).frame(minHeight: 44) }
+            if [.relocate, .scan, .aim, .ready].contains(ar.stage) {
+                Button("Annuler") { ar.cancel() }.font(.strong).foregroundStyle(Color.ink).padding(.horizontal, 22).frame(minHeight: 44).background(Capsule().fill(Color.base.opacity(0.88)))
+            }
         }
     }
 }
@@ -87,13 +123,25 @@ struct ReportView: View {
     @ObservedObject var ar: ARController
     @State private var verdict = "pas répondu"
     @State private var copied = false
+    @State private var name = ""
     private var text: String { ar.report?.text(verdict: verdict, device: ar.deviceText) ?? "" }
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 Text("Bilan").font(.pixel(21)).foregroundStyle(Color.gold)
                 if let m = ar.bigMap { Image(uiImage: m).resizable().interpolation(.none).aspectRatio(1, contentMode: .fit).clipShape(RoundedRectangle(cornerRadius: 12)).accessibilityLabel("Plan de la zone aspirée") }
-                Text("Vert : sol aspiré. Rouge : départ. Jaune : arrivée.").font(.text).foregroundStyle(Color.dim)
+                Text("Vert : aspiré aujourd'hui. Gris : ces 7 derniers jours. Rouge : oublié depuis plus longtemps. Point rouge : départ, point jaune : arrivée.").font(.text).foregroundStyle(Color.dim)
+                if ar.room == nil && ar.stage == .report {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("Enregistrer cette pièce").font(.pixel(13)).foregroundStyle(Color.mint)
+                        Text("La prochaine fois, je la reconnaîtrai et je continuerai son plan.").font(.text)
+                        TextField("Salon, cuisine…", text: $name).font(.strong).padding(12).background(RoundedRectangle(cornerRadius: 10).fill(Color.base)).overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.line, lineWidth: 2)).submitLabel(.done)
+                        Button(ar.mapReady ? "ENREGISTRER LA PIÈCE" : "PRÉPARATION…") { ar.saveRoom(name: name.trimmingCharacters(in: .whitespaces)) }.buttonStyle(ArcadeButton(kind: .ok))
+                            .disabled(!ar.mapReady || name.trimmingCharacters(in: .whitespaces).isEmpty)
+                    }.padding(14).background(RoundedRectangle(cornerRadius: 12).fill(Color.panel))
+                }
+                if let n = ar.saveNote { Text(n).font(.strong).foregroundStyle(Color.mint) }
+                if let n = ar.mapNote { Text(n).font(.text).foregroundStyle(Color.gold) }
                 ForEach(Array((ar.report?.rows ?? []).enumerated()), id: \.offset) { _, r in
                     HStack(alignment: .firstTextBaseline) { Text(r.0).font(.text); Spacer(); Text(r.1).font(.strong).foregroundStyle(Color.gold).multilineTextAlignment(.trailing) }
                 }
@@ -104,7 +152,7 @@ struct ReportView: View {
                         .background(RoundedRectangle(cornerRadius: 10).fill(Color.panel)).overlay(RoundedRectangle(cornerRadius: 10).stroke(verdict == v ? Color.gold : .line, lineWidth: 2))
                 } }
                 Button(copied ? "COPIÉ" : "COPIER LE BILAN") { UIPasteboard.general.string = text; copied = true }.buttonStyle(ArcadeButton(kind: .main))
-                Button("Refaire un essai") { ar.stage = .intro }.buttonStyle(ArcadeButton())
+                Button("Retour aux pièces") { ar.stage = .intro }.buttonStyle(ArcadeButton())
             }.foregroundStyle(Color.ink).padding(20)
         }
     }
