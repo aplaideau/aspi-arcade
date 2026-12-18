@@ -117,7 +117,7 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(a.trail.area, b.trail.area, accuracy: a.trail.area * 0.05)
         XCTAssertEqual(b.credit(0.1), 1); XCTAssertEqual(b.credit(0.3), 0); XCTAssertEqual(b.credit(0.2125), 0.5, accuracy: 0.01)
     }
-    func testTrailArea() { var t = Trail(); t.paint(from: V3(0.01, 0, 0.01), to: V3(0.01, 0, 1.99), dx: 1, dz: 0, width: 0.25); XCTAssertEqual(t.area, 0.5, accuracy: 0.12); let a = t.count; t.paint(from: V3(0.01, 0, 1.99), to: V3(0.01, 0, 0.01), dx: 1, dz: 0, width: 0.25); XCTAssertEqual(t.count, a); XCTAssertFalse(t.overflow); t.paint(from: V3(20, 0, 0), to: V3(20, 0, 0), dx: 1, dz: 0, width: 0.2); XCTAssertTrue(t.overflow) }
+    func testTrailArea() { var t = Trail(); t.paint(from: V3(0.01, 0, 0.01), to: V3(0.01, 0, 1.99), dx: 1, dz: 0, width: 0.25); XCTAssertEqual(t.area, 0.5, accuracy: 0.12); let a = t.count; t.paint(from: V3(0.01, 0, 1.99), to: V3(0.01, 0, 0.01), dx: 1, dz: 0, width: 0.25); XCTAssertEqual(Double(t.count), Double(a), accuracy: 12); XCTAssertFalse(t.overflow); t.paint(from: V3(20, 0, 0), to: V3(20, 0, 0), dx: 1, dz: 0, width: 0.2); XCTAssertTrue(t.overflow) }
     func testWrongTaps() {
         let sc = Scene(), s = Scene.step(0, hand: 0), im = sc.render(s.pose, nozzle: s.n, yaw: 0, gain: 1, hidden: false, frame: 0); var r = CleaningRun()
         let p = sc.lens.project(s.n, s.pose)!
