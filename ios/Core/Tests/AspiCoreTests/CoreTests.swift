@@ -103,18 +103,18 @@ final class RoomTests: XCTestCase {
         p.merge(strip(2.01, 2.99), day: 108)                 // il y a 2 jours : 1 m
         XCTAssertEqual(p.sessions, 2); XCTAssertEqual(p.lastDay, 108)
         let a = RoomPlan.classify(days: p.dense(), trail: strip(0.01, 0.99), today: 110)   // aujourd'hui : 1 m, sur une zone oubliée
-        let one = a.summary.known / 4
+        let one = a.summary.known / 3
         XCTAssertEqual(Double(a.summary.today), Double(one), accuracy: Double(one) * 0.15)
         XCTAssertEqual(Double(a.summary.recent), Double(one), accuracy: Double(one) * 0.15)
         XCTAssertEqual(Double(a.summary.forgotten), Double(one), accuracy: Double(one) * 0.15)
-        XCTAssertEqual(Double(a.summary.percent), 25, accuracy: 4)
+        XCTAssertEqual(Double(a.summary.percent), 33, accuracy: 4)
         // Rien de neuf aujourd'hui : 0 %, et la zone d'il y a 10 jours compte comme oubliée
         let b = RoomPlan.classify(days: p.dense(), trail: nil, today: 110)
         XCTAssertEqual(b.summary.today, 0); XCTAssertEqual(Double(b.summary.forgotten), 2 * Double(one), accuracy: Double(one) * 0.3)
         XCTAssertNotNil(b.box)
         // Une partie déjà enregistrée aujourd'hui reste « faite » à la partie suivante
         p.merge(strip(0.01, 0.99), day: 110)
-        XCTAssertEqual(Double(RoomPlan.classify(days: p.dense(), trail: nil, today: 110).summary.percent), 25, accuracy: 4)
+        XCTAssertEqual(Double(RoomPlan.classify(days: p.dense(), trail: nil, today: 110).summary.percent), 33, accuracy: 4)
         print("MESURE pièce : \(a.summary)")
     }
     func testSaveAndLoad() throws {
