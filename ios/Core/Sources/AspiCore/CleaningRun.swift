@@ -79,6 +79,7 @@ public struct CleaningRun {
         let dt = last.map { min(0.25, max(0, now - $0)) } ?? 0; last = now
         if let im = image, tracker != nil {
             tracker!.update(im, scale: scale); tracked = tracker!.ok
+            if tracker!.rescale != 1 { scale = min(2.5, max(0.4, scale * tracker!.rescale)); tracker!.rescale = 1 }
             if tracked {
                 let c = tracker!.center
                 if let s = smooth, s.distance(to: c) < 4 { smooth = Pt(s.u + (c.u - s.u) * 0.6, s.v + (c.v - s.v) * 0.6) } else { smooth = c }

@@ -27,6 +27,8 @@ public struct NozzleTracker {
     public private(set) var angle = 0.0
     public private(set) var ok = true
     public private(set) var misses = 0
+    /// Changement de taille trouvé en retrouvant l'embout perdu, à reporter par l'appelant.
+    public var rescale = 1.0
 
     /// `half` : du milieu de l'embout vers un de ses bouts, en pixels.
     public init?(image: SmallImage, center: Pt, half: Pt) {
@@ -102,9 +104,21 @@ public struct NozzleTracker {
 
     /// `scale` : taille attendue de l'embout à l'image par rapport au calage (téléphone plus haut ou plus bas).
     public mutating func update(_ im: SmallImage, scale: Double) {
-        let W = im.w, H = im.h, sh0 = shape(angle, scale)
+        let W = im.w, H = im.h
+        var sh0 = shape(angle, scale), angle0 = angle, sc0 = 1.0
         let lost = misses > 8, S = lost ? 30 : 13, st = lost ? 2 : 1
         var r = scan(im, sh0, us: stride(from: gu - S, through: gu + S, by: st), vs: stride(from: gv - S, through: gv + S, by: st), near: (gu, gv))
+        // Perdu : le téléphone a pu tourner ou monter entre-temps, on essaie d'autres angles et d'autres tailles
+        if lost {
+            for dA in [-0.24, -0.12, 0, 0.12, 0.24] { for sc in [0.85, 1.0, 1.18] where !(dA == 0 && sc == 1) {
+                let sh = shape(angle + dA, scale * sc)
+                let k = scan(im, sh, us: stride(from: gu - S, through: gu + S, by: 3), vs: stride(from: gv - S, through: gv + S, by: 3), near: (gu, gv))
+                if k.c < r.c * 0.95 {
+                    let f = scan(im, sh, us: stride(from: k.u - 2, through: k.u + 2, by: 1), vs: stride(from: k.v - 2, through: k.v + 2, by: 1), near: nil)
+                    r = (f.u, f.v, f.c, min(k.second, f.second)); sh0 = sh; angle0 = angle + dA; sc0 = sc
+                }
+            } }
+        }
         // Un candidat lointain attend confirmation : on regarde aussi autour de lui
         if let c = candidate {
             candidateAge += 1
@@ -123,10 +137,10 @@ public struct NozzleTracker {
             }
         }
         // Le téléphone a-t-il un peu tourné ?
-        var best = (u: r.u, v: r.v, c: r.c), ang = angle, shp = sh0
+        var best = (u: r.u, v: r.v, c: r.c), ang = angle0, shp = sh0
         for d in [-0.06, 0.06, -0.025, 0.025] {
-            let t = shape(angle + d, scale), c = costAt(im, t, best.u, best.v)
-            if c < best.c * 0.97 { best.c = c; ang = angle + d; shp = t }
+            let t = shape(angle0 + d, scale * sc0), c = costAt(im, t, best.u, best.v)
+            if c < best.c * 0.97 { best.c = c; ang = angle0 + d; shp = t }
         }
         var good = best.c < max(14, base * 2.2) && r.second - best.c > max(1.0, best.c * 0.1)
         if good, hypot(Double(best.u - gu), Double(best.v - gv)) > 10 {      // grand saut : on attend une confirmation
@@ -140,7 +154,7 @@ public struct NozzleTracker {
         }
         let du = sub(costAt(im, shp, best.u - 1, best.v), best.c, costAt(im, shp, best.u + 1, best.v))
         let dv = sub(costAt(im, shp, best.u, best.v - 1), best.c, costAt(im, shp, best.u, best.v + 1))
-        misses = 0; base += (best.c - base) * 0.05; angle = ang; gu = best.u; gv = best.v
+        misses = 0; base += (best.c - base) * 0.05; angle = ang; gu = best.u; gv = best.v; rescale = sc0
         center = Pt(Double(gu) + du, Double(gv) + dv)
         for k in pts.indices {
             let x = gu + shp[k].0, y = gv + shp[k].1; if x < 0 || y < 0 || x >= W || y >= H { continue }

@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Tests de la logique
-        run: cd ios/Core && swift test -c release -Xswiftc -enable-testing 2>&1 | tee /tmp/tests.txt | tail -60; exit ${PIPESTATUS[0]}
+        run: cd ios/Core && swift test -c release -Xswiftc -enable-testing 2>&1 | tee /tmp/tests.txt | grep -E "MESURE|error|Executed|failed"; exit ${PIPESTATUS[0]}
       - name: Projet Xcode
         run: brew install xcodegen >/dev/null && cd ios && xcodegen generate && xcodebuild -version
       - name: Captures d'écran (simulateur)
