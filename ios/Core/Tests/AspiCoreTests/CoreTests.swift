@@ -178,3 +178,69 @@ final class RoomTests: XCTestCase {
         XCTAssertEqual(back.x, w.x, accuracy: 1e-9); XCTAssertEqual(back.z, w.z, accuracy: 1e-9)
     }
 }
+
+final class GameTests: XCTestCase {
+    /// Rend un disque vert (deux passages).
+    func green(_ t: inout Trail, _ x: Double, _ z: Double, _ r: Double) {
+        for k in 0..<2 { var zz = z - r; while zz <= z + r { t.paint(from: V3(x - r, 0, zz), to: V3(x + r, 0, zz), dx: 0, dz: 1, width: 0.06, time: Double(k) * 2); zz += 0.04 } }
+    }
+    let here = V3(0, 0, 0)
+    func testCoinCollected() {
+        var g = GameSession(duration: 120, seed: 1), t = Trail()
+        _ = g.frame(dt: 0.1, trail: t, days: [], today: 10, nozzle: here, tooFast: false, paused: false)
+        let c = g.items.first { $0.kind == .coin }!
+        XCTAssertGreaterThan(hypot(c.x, c.z), 0.3)
+        green(&t, c.x, c.z, c.radius + 0.03)
+        let before = g.score, ev = g.frame(dt: 0.1, trail: t, days: [], today: 10, nozzle: here, tooFast: false, paused: false)
+        XCTAssertTrue(ev.contains(.coin(points: 10, value: 1))); XCTAssertEqual(g.coins, 1)
+        XCTAssertEqual(g.score, before + t.done + 10)                    // une case verte = 1 point, plus la pièce
+        XCTAssertFalse(g.items.contains { $0.id == c.id })
+    }
+    func testComboUpAndLost() {
+        var g = GameSession(duration: 300, seed: 2), t = Trail(), x = 0.0, ev: [GameSession.Event] = []
+        for _ in 0..<(30 * 13) { x += 0.01; t.paint(from: V3(x, 0, 2), to: V3(x + 0.01, 0, 2), dx: 0, dz: 1, width: 0.2, time: 0); t.paint(from: V3(x, 0, 2), to: V3(x + 0.01, 0, 2), dx: 0, dz: 1, width: 0.2, time: 1)
+            ev += g.frame(dt: 1.0 / 30, trail: t, days: [], today: 10, nozzle: V3(x, 0, 2), tooFast: false, paused: false) }
+        XCTAssertEqual(g.mult, 3); XCTAssertTrue(ev.contains(.multUp(2)))
+        for _ in 0..<(30 * 4) { ev += g.frame(dt: 1.0 / 30, trail: t, days: [], today: 10, nozzle: V3(x, 0, 2), tooFast: false, paused: false) }
+        XCTAssertEqual(g.mult, 1); XCTAssertTrue(ev.contains(.comboLost))
+    }
+    func testTooFastBreaksCombo() {
+        var g = GameSession(duration: 300, seed: 3), t = Trail(), x = 0.0
+        for i in 0..<(30 * 9) { x += 0.01; t.paint(from: V3(x, 0, 2), to: V3(x + 0.01, 0, 2), dx: 0, dz: 1, width: 0.2, time: 0); t.paint(from: V3(x, 0, 2), to: V3(x + 0.01, 0, 2), dx: 0, dz: 1, width: 0.2, time: 1)
+            _ = g.frame(dt: 1.0 / 30, trail: t, days: [], today: 10, nozzle: V3(x, 0, 2), tooFast: i > 30 * 7, paused: false) }
+        XCTAssertEqual(g.mult, 1)
+    }
+    func testBossDoublesScore() {
+        var g = GameSession(duration: 40, seed: 4), t = Trail(), ev: [GameSession.Event] = []
+        for _ in 0..<(30 * 11) { ev += g.frame(dt: 1.0 / 30, trail: t, days: [], today: 10, nozzle: here, tooFast: false, paused: false) }
+        XCTAssertTrue(ev.contains(.bossStart)); let b = g.boss!; XCTAssertFalse(g.items.contains { $0.kind == .coin })
+        green(&t, b.x, b.z, b.radius + 0.03)
+        let ev2 = g.frame(dt: 1.0 / 30, trail: t, days: [], today: 10, nozzle: here, tooFast: false, paused: false)
+        guard case .bossWin(let total)? = ev2.first(where: { if case .bossWin = $0 { return true }; return false }) else { return XCTFail() }
+        XCTAssertTrue(g.bossWon); XCTAssertEqual(total, g.score); XCTAssertGreaterThan(g.score, 1000)
+        for _ in 0..<(30 * 30) { ev += g.frame(dt: 1.0 / 30, trail: t, days: [], today: 10, nozzle: here, tooFast: false, paused: false) }
+        XCTAssertTrue(g.over); XCTAssertTrue(ev.contains(.end))
+    }
+    func testPausedStopsTime() {
+        var g = GameSession(duration: 60, seed: 5)
+        _ = g.frame(dt: 5, trail: Trail(), days: [], today: 10, nozzle: here, tooFast: false, paused: true)
+        XCTAssertEqual(g.elapsed, 0); XCTAssertEqual(g.left, 60)
+    }
+    /// Les pièces vont d'abord sur les zones à refaire, et y valent plus.
+    func testCoinsPreferNeglected() {
+        var days = [Int32](repeating: 0, count: Trail.size * Trail.size)
+        for i in days.indices where i % Trail.size >= Trail.size / 2 { days[i] = RoomPlan.onceOnly }   // tout le côté x > 0
+        var g = GameSession(duration: 300, seed: 6)
+        for _ in 0..<40 { _ = g.frame(dt: 0.2, trail: Trail(), days: days, today: 100, nozzle: here, tooFast: false, paused: false) }
+        let coins = g.items.filter { $0.kind == .coin }
+        print("MESURE pièces sur zones à refaire : \(coins.filter { $0.value == 3 }.count) sur \(coins.count)")
+        XCTAssertEqual(coins.count, GameSession.maxCoins); XCTAssertGreaterThanOrEqual(coins.filter { $0.value == 3 && $0.x > 0 }.count, 4)
+    }
+    func testUntilDoneEndsAtFullRoom() {
+        var g = GameSession(duration: nil, seed: 7)
+        var ev = g.frame(dt: 1, trail: Trail(), days: [], today: 10, nozzle: here, tooFast: false, paused: false, percent: 40)
+        XCTAssertFalse(g.over)
+        ev = g.frame(dt: 1, trail: Trail(), days: [], today: 10, nozzle: here, tooFast: false, paused: false, percent: 100)
+        XCTAssertTrue(g.over); XCTAssertTrue(ev.contains(.end))
+    }
+}
