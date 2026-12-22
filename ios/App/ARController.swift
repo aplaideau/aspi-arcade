@@ -33,6 +33,14 @@ final class ARController: NSObject, ObservableObject, ARSessionDelegate {
     @Published var saveNote: String?
     @Published var mapNote: String?
     @Published var mapReady = false
+    /// Vitesse de l'embout (m/s) et alerte « trop vite ».
+    @Published var speed = 0.0
+    @Published var tooFast = false
+    /// Réglages : vitesse maximum (m/s) et temps d'aspiration pour qu'une zone soit verte (s).
+    @Published var speedLimit = UserDefaults.standard.object(forKey: "vitesseMax") as? Double ?? 1.0 { didSet { UserDefaults.standard.set(speedLimit, forKey: "vitesseMax") } }
+    @Published var needed = UserDefaults.standard.object(forKey: "tempsNecessaire") as? Double ?? 0.5 { didSet { UserDefaults.standard.set(needed, forKey: "tempsNecessaire") } }
+    private let buzz = UINotificationFeedbackGenerator()
+    private var lastBuzz = 0.0
     /// Recalage de l'embout en cours de partie : le chrono est en pause, la trace est gardée.
     @Published private(set) var recal = false
     @Published private(set) var autoFound = false
@@ -109,6 +117,7 @@ final class ARController: NSObject, ObservableObject, ARSessionDelegate {
             let p = ARAnchor(name: "piece", transform: m); view.session.add(anchor: p); piece = p
             origin = markPos; yaw = turn
         }
+        run.speedLimit = speedLimit; run.needed = needed; buzz.prepare()
         run.start(); trailNode.isHidden = false; cross.isHidden = false; dots.isHidden = true; stage = .run
     }
     func finish(back: Bool) {
@@ -117,7 +126,7 @@ final class ARController: NSObject, ObservableObject, ARSessionDelegate {
         if let sm = summary {
             extra.append(("Pièce", room?.name ?? "nouvelle"))
             if room != nil { extra.append(("Fait aujourd'hui", "\(sm.percent) % du sol connu")) }
-            if sm.once > 0 { extra.append(("À repasser (un seul passage)", m2(RoomPlan.Summary.area(sm.once)))) }
+            if sm.once > 0 { extra.append(("À repasser (pas assez aspiré)", m2(RoomPlan.Summary.area(sm.once)))) }
             if sm.forgotten > 0 { extra.append(("Oublié ou à refaire", m2(RoomPlan.Summary.area(sm.forgotten)))) }
         }
         report = run.report(back: back, origin: markPos).adding(extra)
@@ -230,6 +239,9 @@ final class ARController: NSObject, ObservableObject, ARSessionDelegate {
         guard stage == .run || stage == .finish else { return }
         cross.position = SCNVector3(markPos.x, y + 0.006, markPos.z)
         let t = Int(run.time); set(\.clock, String(format: "%d:%02d", t / 60, t % 60)); set(\.alert, run.pause != nil)
+        if frameNo % 6 == 0 { set(\.speed, (run.speed * 100).rounded() / 100) }
+        set(\.tooFast, run.isTooFast)
+        if run.isTooFast, run.time - lastBuzz > 1.2 { lastBuzz = run.time; buzz.notificationOccurred(.warning) }
         switch run.pause {
         case .tracking(let w)?: set(\.status, "Position perdue (\(w))")
         case .nozzle?: set(\.status, "Embout non vu")
@@ -355,9 +367,9 @@ final class ARController: NSObject, ObservableObject, ARSessionDelegate {
         func pose(_ t: Double) -> Pose { let k = floor(t / 1.5), q = t / 1.5 - k, z = (Int(k) % 2 == 0 ? q : 1 - q) * 1.6; return Pose(right: V3(1, 0, 0), up: V3(0, 0, -1), back: V3(0, 1, 0), p: V3(0.22 * k, 1, -z)) }
         let im = SmallImage(w: 160, h: 120, px: (0..<(160 * 120 * 3)).map { n in let p = n / 3, x = p % 160, y = p / 160; return abs(x - 80) < 16 && abs(y - 60) < 6 ? 40 : UInt8(170 + (x * 7 + y * 13) % 20) })
         room = name == "save" ? nil : salon; roomDays = room?.dense() ?? []
-        floorY = 0; _ = run.calibrate(Pt(65, 60), Pt(95, 60), image: im, pose: pose(0), lens: lens, floorY: 0); run.start()
+        floorY = 0; _ = run.calibrate(Pt(65, 60), Pt(95, 60), image: im, pose: pose(0), lens: lens, floorY: 0); run.speedLimit = speedLimit; run.start()
         for n in 0..<360 { run.frame(now: Double(n) / 30, pose: pose(Double(n) / 30), lens: lens, floorY: 0, origin: V3(0, 0, 0), image: im, trouble: (150..<170).contains(n) ? "sol trop sombre ou trop uni" : nil) }
-        refreshGrid(); map = plan(236, scale: false); clock = "0:12"; widthText = "25 cm"; seen = true
+        refreshGrid(); map = plan(236, scale: false); clock = "0:12"; speed = (run.speed * 100).rounded() / 100; tooFast = name == "run"; widthText = "25 cm"; seen = true
         status = room != nil ? "\(summary?.percent ?? 0) % fait · " + m2(run.trail.area) : m2(run.trail.area)
         hint = "Pose l'aspirateur, puis touche un bout de l'embout à l'écran, et ensuite l'autre bout."
         switch name {
@@ -366,7 +378,7 @@ final class ARController: NSObject, ObservableObject, ARSessionDelegate {
         case "run": stage = .run
         case "report", "save":
             var extra: [(String, String)] = [("Pièce", room?.name ?? "nouvelle")]
-            if let sm = summary, room != nil { extra.append(("Fait aujourd'hui", "\(sm.percent) % du sol connu")); extra.append(("À repasser (un seul passage)", m2(RoomPlan.Summary.area(sm.once)))) }
+            if let sm = summary, room != nil { extra.append(("Fait aujourd'hui", "\(sm.percent) % du sol connu")); extra.append(("À repasser (pas assez aspiré)", m2(RoomPlan.Summary.area(sm.once)))) }
             report = run.report(back: true, origin: V3(0, 0, 0)).adding(extra); bigMap = plan(700, scale: true)
             mapReady = true
             if room != nil { saveNote = "Salon est enregistré. Choisis-le la prochaine fois pour continuer son plan." }
