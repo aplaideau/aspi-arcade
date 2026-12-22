@@ -9,6 +9,7 @@ import SwiftUI
                 Color.base.ignoresSafeArea()
                 switch ar.stage {
                 case .intro: IntroView(ar: ar)
+                case .setup: SetupView(ar: ar)
                 case .report: ReportView(ar: ar)
                 default: RunView(ar: ar)
                 }
@@ -21,6 +22,7 @@ struct IntroView: View {
     @ObservedObject var ar: ARController
     @State private var toDelete: RoomPlan?
     @State private var settings = false
+    @State private var showScores = false
     private let steps = ["Tiens le téléphone contre le manche, écran vers toi, caméra vers le sol.", "Cadre l'embout en entier à l'écran. Ta main et le tube ne doivent pas le cacher.", "Allume bien la pièce."]
     private func last(_ p: RoomPlan) -> String {
         guard let d = p.lastDay else { return "jamais aspirée" }
@@ -35,7 +37,7 @@ struct IntroView: View {
                         .font(.pixel(44)).minimumScaleFactor(0.6).lineLimit(1).frame(maxWidth: .infinity).padding(.vertical, 20)
                     if !ar.rooms.isEmpty {
                         Text("Tes pièces").font(.pixel(15)).foregroundStyle(Color.mint)
-                        ForEach(ar.rooms) { p in RoomRow(room: p, detail: "\(last(p)) · \(ar.progress(of: p).percent) % fait aujourd'hui", play: { ar.begin(p) }, remove: { toDelete = p }) }
+                        ForEach(ar.rooms) { p in RoomRow(room: p, detail: "\(last(p)) · \(ar.progress(of: p).percent) % fait aujourd'hui", play: { ar.prepare(p) }, remove: { toDelete = p }) }
                     }
                     Text(ar.rooms.isEmpty ? "Avant de commencer" : "Rappel").font(.pixel(15)).foregroundStyle(Color.mint)
                     ForEach(Array(steps.enumerated()), id: \.offset) { i, s in
@@ -44,10 +46,14 @@ struct IntroView: View {
                     if let e = ar.error { Text(e).font(.text).padding(14).frame(maxWidth: .infinity, alignment: .leading).background(RoundedRectangle(cornerRadius: 12).fill(Color.hot.opacity(0.25))) }
                 }
             }
-            Button("NOUVELLE PIÈCE") { ar.begin() }.buttonStyle(ArcadeButton(kind: ar.rooms.isEmpty ? .main : .plain))
-            Button("Réglages") { settings = true }.font(.strong).foregroundStyle(Color.dim).frame(minHeight: 44)
+            Button("NOUVELLE PIÈCE") { ar.prepare(nil) }.buttonStyle(ArcadeButton(kind: ar.rooms.isEmpty ? .main : .plain))
+            HStack(spacing: 30) {
+                Button("Scores") { showScores = true }.font(.strong).foregroundStyle(Color.gold).frame(minHeight: 44)
+                Button("Réglages") { settings = true }.font(.strong).foregroundStyle(Color.dim).frame(minHeight: 44)
+            }
         }.foregroundStyle(Color.ink).padding(20)
         .sheet(isPresented: $settings) { SettingsView(ar: ar) }
+        .sheet(isPresented: $showScores) { ScoresView(ar: ar) }
         .confirmationDialog("Supprimer \(toDelete?.name ?? "") ?", isPresented: Binding(get: { toDelete != nil }, set: { if !$0 { toDelete = nil } }), titleVisibility: .visible) {
             Button("Supprimer la pièce et son plan", role: .destructive) { if let p = toDelete { ar.delete(p) }; toDelete = nil }
         } message: { Text("Son plan et ses dates de passage seront effacés. Ça ne peut pas être annulé.") }
@@ -62,9 +68,12 @@ struct RunView: View {
             VStack(spacing: 12) {
                 HStack(alignment: .top) {
                     VStack(alignment: .leading, spacing: 4) {
+                        if ar.stage == .run && ar.gameOn {
+                            Text(ar.score.formatted(.number.locale(Locale(identifier: "fr_BE")))).font(.pixel(22)).foregroundStyle(Color.gold).accessibilityLabel("Score")
+                        }
                         if ar.stage == .run {
                             HStack(alignment: .firstTextBaseline, spacing: 10) {
-                                Text(ar.clock).font(.pixel(18)).foregroundStyle(Color.gold)
+                                Text(ar.clock).font(.pixel(ar.gameOn ? 14 : 18)).foregroundStyle(ar.gameOn ? Color.ink : Color.gold)
                                 Text(String(format: "%.1f m/s", ar.speed).replacingOccurrences(of: ".", with: ",")).font(.strong)
                                     .foregroundStyle(ar.speed > ar.speedLimit ? Color.hot : ar.speed > ar.speedLimit * 0.7 ? Color.gold : Color.mint)
                                     .accessibilityLabel("Vitesse")
@@ -76,15 +85,20 @@ struct RunView: View {
                     if ar.stage == .run || ar.stage == .finish, let m = ar.map { Image(uiImage: m).resizable().interpolation(.none).frame(width: 118, height: 118).clipShape(RoundedRectangle(cornerRadius: 10)).accessibilityLabel("Plan vu du dessus") }
                 }
                 if ar.controlsOnTop { controls }
-                Spacer()
-                if ar.tooFast && ar.stage == .run {
-                    Text("TROP VITE").font(.pixel(28)).foregroundStyle(Color.hot).padding(.horizontal, 18).padding(.vertical, 12)
-                        .background(RoundedRectangle(cornerRadius: 12).fill(Color.base.opacity(0.9))).accessibilityLabel("Trop vite, ralentis")
+                if ar.gameOn && ar.stage == .run {
+                    if ar.tooFast { tooFastBanner }
+                    GameHUD(ar: ar)
+                } else {
                     Spacer()
+                    if ar.tooFast && ar.stage == .run { tooFastBanner; Spacer() }
                 }
                 if !ar.controlsOnTop { controls }
             }.foregroundStyle(Color.ink).padding(14)
         }
+    }
+    private var tooFastBanner: some View {
+        Text("TROP VITE").font(.pixel(28)).foregroundStyle(Color.hot).padding(.horizontal, 18).padding(.vertical, 12)
+            .background(RoundedRectangle(cornerRadius: 12).fill(Color.base.opacity(0.9))).accessibilityLabel("Trop vite, ralentis")
     }
     @ViewBuilder private var controls: some View {
         VStack(spacing: 12) {
@@ -108,7 +122,7 @@ struct RunView: View {
             case .run:
                 HStack(spacing: 12) {
                     Button("Recaler l'embout") { ar.recalibrate() }.buttonStyle(ArcadeButton())
-                    Button("Terminer") { ar.stage = .finish }.buttonStyle(ArcadeButton())
+                    Button("Terminer") { if ar.gameOn { ar.endGame() } else { ar.stage = .finish } }.buttonStyle(ArcadeButton())
                 }
             case .finish:
                 Tip(title: nil, text: "Remets l'embout exactement contre ton repère de départ, marqué d'une croix rouge.")
@@ -133,7 +147,8 @@ struct ReportView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                Text("Bilan").font(.pixel(21)).foregroundStyle(Color.gold)
+                Text(ar.lastGame != nil ? "Fin de partie" : "Bilan").font(.pixel(21)).foregroundStyle(Color.gold)
+                if let g = ar.lastGame { GameOverView(record: g, best: ar.lastBest, rank: ar.lastRank) }
                 if let m = ar.bigMap { Image(uiImage: m).resizable().interpolation(.none).aspectRatio(1, contentMode: .fit).clipShape(RoundedRectangle(cornerRadius: 12)).accessibilityLabel("Plan de la zone aspirée") }
                 Text("Vert : assez aspiré aujourd'hui. Jaune : passé trop vite ou pas assez longtemps, à repasser. Gris : fait ces 7 derniers jours. Rouge : oublié ou à refaire. Point rouge : départ, point jaune : arrivée.").font(.text).foregroundStyle(Color.dim)
                 if ar.room == nil && ar.stage == .report {

@@ -24,7 +24,7 @@ jobs:
           xcrun simctl boot $UDID; xcrun simctl bootstatus $UDID -b >/dev/null
           xcrun simctl install $UDID build/sim/Build/Products/Release-iphonesimulator/AspiArcade.app
           mkdir -p build/shots
-          for s in intro relocate aim run report save; do
+          for s in intro setup game aim gameover save; do
             xcrun simctl launch --terminate-running-process --stderr=/tmp/$s.log $UDID be.aplaideau.aspiarcade -demo $s
             for i in $(seq 1 30); do sleep 2; [ $s = intro ] && [ $i -gt 5 ] && break; grep -q 'DEMO' /tmp/$s.log && break; done; sleep 6
             xcrun simctl io $UDID screenshot build/shots/$s.png; echo "ECRAN $s vivant=$(xcrun simctl spawn $UDID launchctl list | grep -c aspiarcade) $(grep -h DEMO /tmp/$s.log || true)"

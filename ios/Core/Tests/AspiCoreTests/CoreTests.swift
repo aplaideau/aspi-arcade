@@ -182,7 +182,7 @@ final class RoomTests: XCTestCase {
 final class GameTests: XCTestCase {
     /// Rend un disque vert (deux passages).
     func green(_ t: inout Trail, _ x: Double, _ z: Double, _ r: Double) {
-        for k in 0..<2 { var zz = z - r; while zz <= z + r { t.paint(from: V3(x - r, 0, zz), to: V3(x + r, 0, zz), dx: 0, dz: 1, width: 0.06, time: Double(k) * 2); zz += 0.04 } }
+        for k in 0..<2 { var zz = z - r; while zz <= z + r { t.paint(from: V3(x - r, 0, zz), to: V3(x + r, 0, zz), dx: 0, dz: 1, width: 0.06); zz += 0.04 } }
     }
     let here = V3(0, 0, 0)
     func testCoinCollected() {
@@ -198,7 +198,7 @@ final class GameTests: XCTestCase {
     }
     func testComboUpAndLost() {
         var g = GameSession(duration: 300, seed: 2), t = Trail(), x = 0.0, ev: [GameSession.Event] = []
-        for _ in 0..<(30 * 13) { x += 0.01; t.paint(from: V3(x, 0, 2), to: V3(x + 0.01, 0, 2), dx: 0, dz: 1, width: 0.2, time: 0); t.paint(from: V3(x, 0, 2), to: V3(x + 0.01, 0, 2), dx: 0, dz: 1, width: 0.2, time: 1)
+        for _ in 0..<(30 * 13) { x += 0.01; t.paint(from: V3(x, 0, 2), to: V3(x + 0.01, 0, 2), dx: 0, dz: 1, width: 0.2); t.paint(from: V3(x, 0, 2), to: V3(x + 0.01, 0, 2), dx: 0, dz: 1, width: 0.2)
             ev += g.frame(dt: 1.0 / 30, trail: t, days: [], today: 10, nozzle: V3(x, 0, 2), tooFast: false, paused: false) }
         XCTAssertEqual(g.mult, 3); XCTAssertTrue(ev.contains(.multUp(2)))
         for _ in 0..<(30 * 4) { ev += g.frame(dt: 1.0 / 30, trail: t, days: [], today: 10, nozzle: V3(x, 0, 2), tooFast: false, paused: false) }
@@ -206,7 +206,7 @@ final class GameTests: XCTestCase {
     }
     func testTooFastBreaksCombo() {
         var g = GameSession(duration: 300, seed: 3), t = Trail(), x = 0.0
-        for i in 0..<(30 * 9) { x += 0.01; t.paint(from: V3(x, 0, 2), to: V3(x + 0.01, 0, 2), dx: 0, dz: 1, width: 0.2, time: 0); t.paint(from: V3(x, 0, 2), to: V3(x + 0.01, 0, 2), dx: 0, dz: 1, width: 0.2, time: 1)
+        for i in 0..<(30 * 9) { x += 0.01; t.paint(from: V3(x, 0, 2), to: V3(x + 0.01, 0, 2), dx: 0, dz: 1, width: 0.2); t.paint(from: V3(x, 0, 2), to: V3(x + 0.01, 0, 2), dx: 0, dz: 1, width: 0.2)
             _ = g.frame(dt: 1.0 / 30, trail: t, days: [], today: 10, nozzle: V3(x, 0, 2), tooFast: i > 30 * 7, paused: false) }
         XCTAssertEqual(g.mult, 1)
     }
