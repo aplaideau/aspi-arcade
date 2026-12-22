@@ -22,13 +22,6 @@ public struct CleaningRun {
     public private(set) var width = 0.0
     public private(set) var running = false
     public private(set) var time = 0.0, distance = 0.0, seen = 0.0, paused = 0.0, estimated = 0.0
-    /// Vitesse au-delà de laquelle l'aspiration ne compte plus (m/s), et temps d'aspiration pour qu'une zone soit verte (s).
-    public var speedLimit = 0.5, needed = 0.5
-    /// Vitesse actuelle de l'embout (m/s, lissée) et temps passé trop vite.
-    public private(set) var speed = 0.0, tooFast = 0.0
-    public var isTooFast: Bool { running && speed > speedLimit }
-    /// Part du temps d'aspiration qui compte à une vitesse donnée : tout jusqu'à 70 % de la limite, puis de moins en moins, rien au-delà.
-    public func credit(_ v: Double) -> Double { v <= speedLimit * 0.7 ? 1 : max(0, (speedLimit - v) / (speedLimit * 0.3)) }
     public private(set) var events: [Event] = []
     public private(set) var heights: (Double, Double)?
     public private(set) var pause: Pause?
@@ -63,7 +56,7 @@ public struct CleaningRun {
     }
 
     public mutating func start() {
-        trail = Trail(needed: needed); time = 0; distance = 0; seen = 0; paused = 0; estimated = 0; speed = 0; tooFast = 0; events = []; heights = nil; previous = nil; pause = nil; running = true
+        trail = Trail(); time = 0; distance = 0; seen = 0; paused = 0; estimated = 0; events = []; heights = nil; previous = nil; pause = nil; running = true
     }
     public mutating func stop() { running = false }
     /// Pause en cours de partie (pour recaler l'embout), sans effacer la trace.
@@ -113,10 +106,7 @@ public struct CleaningRun {
         } else {
             if pause != nil, !events.isEmpty { events[events.count - 1].recovered = true }
             let from = previous ?? here
-            let step = from.flat(to: here)
-            if dt > 0 { speed += (step / dt - speed) * min(1, dt * 6) }
-            if speed > speedLimit { tooFast += dt }
-            trail.paint(from: from, to: here, dx: dx, dz: dz, width: width, dose: dt * credit(speed)); distance += step; previous = here
+            trail.paint(from: from, to: here, dx: dx, dz: dz, width: width, time: time); distance += from.flat(to: here); previous = here
         }
         pause = why
     }
@@ -136,8 +126,7 @@ public struct CleaningRun {
         let rows = [("Durée", clock(time)), ("Surface aspirée", f(trail.area, 1) + " m²"), ("Distance parcourue", f(distance, 0) + " m"),
             ("Écart au retour sur le repère", gap.map { f($0, 0) + " cm" } ?? (back ? "non mesuré, embout ou position perdus" : "non mesuré")),
             ("Trace interrompue", f(paused / t * 100, 0) + " % du temps"), ("Embout bien suivi", f(seen / t * 100, 0) + " %"), ("Embout estimé (non vu)", f(estimated, 0) + " s"),
-            ("Assez aspiré (vert)", f(trail.doneArea, 1) + " m² sur " + f(trail.area, 1)),
-            ("Trop vite", f(tooFast / t * 100, 0) + " % du temps (limite \(f(speedLimit, 1)) m/s)"), ("Vitesse moyenne", f(distance / t, 2) + " m/s"),
+            ("Passé au moins 2 fois", f(trail.doneArea, 1) + " m² sur " + f(trail.area, 1)),
             ("Largeur de l'embout", f(width * 100, 0) + " cm"), ("Hauteur du téléphone", heights.map { "\(f($0.0 * 100, 0)) à \(f($0.1 * 100, 0)) cm" } ?? "inconnue")]
         var list = events.prefix(10).enumerated().map { i, e in "Arrêt \(i + 1) à \(clock(e.at)) : \(e.pause.text), " + (e.recovered ? "repris après \(f(e.duration, 1)) s" : "sans reprise") }
         if events.count > 10 { list.append("Et \(events.count - 10) autres arrêts") }
