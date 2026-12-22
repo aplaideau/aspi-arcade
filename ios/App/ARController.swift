@@ -169,7 +169,7 @@ final class ARController: NSObject, ObservableObject, ARSessionDelegate {
             case .monster: sfx.play("alarm"); say("MONSTRE DE\nPOUSSIÈRE !")
             case .monsterDown(let p): sfx.play("giant"); say("MONSTRE ASPIRÉ\n+\(p)")
             case .escaped: sfx.play("lost"); say("IL S'EST ENFUI")
-            case .bossStart: sfx.play("alarm"); say("BOSS !\nREND SA ZONE VERTE", 2.5); buzz.notificationOccurred(.warning)
+            case .bossStart: sfx.play("alarm"); say("BOSS !\nRENDS SA ZONE VERTE", 2.5); buzz.notificationOccurred(.warning)
             case .bossWin: sfx.play("win"); say("BOSS VAINCU !\nSCORE x2", 3); buzz.notificationOccurred(.success)
             case .bossFail: sfx.play("lose"); say("LE BOSS\nS'EST ÉCHAPPÉ", 2.5)
             case .multUp(let m): sfx.play("up"); say(m == GameSession.maxMult ? "x8 MAXIMUM !" : "x\(m)", 1)

@@ -171,7 +171,7 @@ struct GameHUD: View {
         VStack {
             if let b = ar.bossProgress {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("BOSS : REND SA ZONE VERTE").font(.pixel(11)).foregroundStyle(Color.hot)
+                    Text("BOSS : RENDS SA ZONE VERTE").font(.pixel(11)).foregroundStyle(Color.hot)
                     GeometryReader { g in ZStack(alignment: .leading) { Capsule().fill(Color.base.opacity(0.8)); Capsule().fill(Color.hot).frame(width: g.size.width * min(1, b / 0.85)) } }.frame(height: 12)
                 }.padding(10).background(RoundedRectangle(cornerRadius: 10).fill(Color.base.opacity(0.85)))
             }
