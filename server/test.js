@@ -1,0 +1,83 @@
+// Tests du serveur : node --test test.js
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'aspi-'));
+const { server, mergePlans } = require('./index.js');
+
+let base;
+test.before(() => new Promise((ok) => server.listen(0, '127.0.0.1', () => { base = `http://127.0.0.1:${server.address().port}`; ok(); })));
+test.after(() => server.close());
+const call = async (method, p, key, body, raw) => {
+  const r = await fetch(base + p, { method, headers: { ...(key ? { Authorization: 'Bearer ' + key } : {}), ...(body && !raw ? { 'Content-Type': 'application/json' } : {}) },
+    body: body ? (raw ? body : JSON.stringify(body)) : undefined });
+  const t = r.headers.get('content-type') || '';
+  return { status: r.status, body: t.includes('json') ? await r.json() : Buffer.from(await r.arrayBuffer()) };
+};
+const plan = (id, cells, days, extra = {}) => ({ id, name: 'Salon', created: 100, startDir: 0.5, sessions: 1, cells, days, ...extra });
+
+test('fusion de deux plans : la date la plus récente par case, le premier temps de référence, le meilleur temps', () => {
+  const a = plan('R', [1, 2, 3], [10, 1, 12], { refTime: 300, bestTime: 280, updated: 1 });
+  const b = plan('R', [2, 3, 4], [11, 9, 11], { refTime: 250, bestTime: 240, updated: 2, name: 'Séjour' });
+  const m = mergePlans(a, b);
+  assert.deepStrictEqual(m.cells, [1, 2, 3, 4]);
+  assert.deepStrictEqual(m.days, [10, 11, 12, 11]);
+  assert.strictEqual(m.refTime, 300); assert.strictEqual(m.bestTime, 240); assert.strictEqual(m.name, 'Séjour');
+});
+
+test('maison : créer, rejoindre, partager une pièce, des scores, puis tout supprimer', async () => {
+  const a = await call('POST', '/v1/houses', null, { name: 'Plaideau', who: 'ant', device: 'iPhone 15' });
+  assert.strictEqual(a.status, 200); assert.match(a.body.house.code, /^[A-Z2-9]{6}$/);
+  const keyA = a.body.key, code = a.body.house.code;
+  assert.strictEqual((await call('GET', '/v1/house', 'f'.repeat(64))).status, 401);
+  assert.strictEqual((await call('POST', '/v1/join', null, { code: 'ZZZZZZ', who: 'ach' })).status, 404);
+  const b = await call('POST', '/v1/join', null, { code: code.toLowerCase(), who: 'ach', device: 'iPhone XS' });
+  assert.strictEqual(b.status, 200); assert.strictEqual(b.body.house.members.length, 2);
+  const keyB = b.body.key;
+
+  // Antoine envoie sa pièce, Achille l'enrichit : le serveur fusionne
+  const rid = 'A1B2C3D4-0000-1111-2222-333344445555';
+  assert.strictEqual((await call('PUT', `/v1/rooms/${rid}/map`, keyA, Buffer.alloc(500, 7), true)).status, 409);
+  assert.strictEqual((await call('PUT', `/v1/rooms/${rid}/plan`, keyA, plan(rid, [5, 6], [20, 20], { refTime: 400 }))).status, 200);
+  const map = Buffer.alloc(5000, 3);
+  const up = await call('PUT', `/v1/rooms/${rid}/map`, keyA, map, true); assert.strictEqual(up.status, 200);
+  const list = await call('GET', '/v1/rooms', keyB);
+  assert.strictEqual(list.body.rooms.length, 1); assert.strictEqual(list.body.rooms[0].mapHash, up.body.mapHash); assert.strictEqual(list.body.rooms[0].by, 'ANT');
+  const got = await call('GET', `/v1/rooms/${rid}/map`, keyB); assert.ok(got.body.equals(map));
+  const merged = await call('PUT', `/v1/rooms/${rid}/plan`, keyB, plan(rid, [6, 7], [21, 21], { bestTime: 350 }));
+  assert.deepStrictEqual(merged.body.cells, [5, 6, 7]); assert.deepStrictEqual(merged.body.days, [20, 21, 21]);
+  assert.strictEqual(merged.body.refTime, 400); assert.strictEqual(merged.body.bestTime, 350);
+
+  // Scores : sans doublon
+  const s = { id: 'S1234567-aaaa', who: 'ant', room: rid, score: 1200, coins: 12, date: 1, duration: 300, boss: true };
+  await call('POST', '/v1/scores', keyA, { scores: [s] }); await call('POST', '/v1/scores', keyB, { scores: [s, { ...s, id: 'S7654321-bbbb', who: 'ach', score: 900 }] });
+  const sc = await call('GET', '/v1/scores', keyA); assert.strictEqual(sc.body.scores.length, 2);
+
+  // Une autre maison ne voit rien
+  const c = await call('POST', '/v1/houses', null, { name: 'Voisins', who: 'xyz' });
+  assert.strictEqual((await call('GET', '/v1/rooms', c.body.key)).body.rooms.length, 0);
+  assert.strictEqual((await call('GET', `/v1/rooms/${rid}/plan`, c.body.key)).status, 404);
+
+  // Nouveau code : l'ancien ne marche plus
+  const nc = await call('POST', '/v1/house/code', keyA); assert.notStrictEqual(nc.body.code, code);
+  assert.strictEqual((await call('POST', '/v1/join', null, { code, who: 'zzz' })).status, 404);
+
+  // Retirer le téléphone d'Achille : sa clé ne marche plus
+  await call('DELETE', `/v1/members/${b.body.member}`, keyA);
+  assert.strictEqual((await call('GET', '/v1/rooms', keyB)).status, 401);
+
+  // Supprimer la maison : plus rien
+  assert.strictEqual((await call('DELETE', '/v1/house', keyA)).status, 200);
+  assert.strictEqual((await call('GET', '/v1/rooms', keyA)).status, 401);
+  assert.ok(!fs.existsSync(path.join(process.env.DATA_DIR, 'houses', a.body.house.id)));
+});
+
+test('identifiants de pièce dangereux refusés', async () => {
+  const a = await call('POST', '/v1/houses', null, { name: 'T', who: 'ttt' });
+  assert.strictEqual((await call('GET', '/v1/rooms/..%2F..%2Fcodes/plan', a.body.key)).status, 404);
+  assert.strictEqual((await call('PUT', '/v1/rooms/abc/plan', a.body.key, plan('abc', [], []))).status, 400);
+});

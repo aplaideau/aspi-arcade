@@ -1,0 +1,8 @@
+[Unit]
+Description=Aspi Arcade : installe automatiquement les mises à jour publiées sur GitHub
+After=docker.service network-online.target
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /home/opc/aspi-arcade/deploy/auto-update.sh

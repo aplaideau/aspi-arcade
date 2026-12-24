@@ -1,0 +1,11 @@
+# Aspi Arcade sur la VM : un seul conteneur, à côté de la Corsa (ports et dossiers séparés).
+services:
+  aspi:
+    image: ghcr.io/aplaideau/aspi-arcade-server:latest
+    container_name: aspi-arcade
+    restart: unless-stopped
+    volumes:
+      - ./data:/data:z
+    ports:
+      # seulement en local : publié sur Internet en HTTPS par Tailscale Funnel (port 10000)
+      - "127.0.0.1:8090:8090"

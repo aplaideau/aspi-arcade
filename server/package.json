@@ -1,0 +1,8 @@
+{
+  "name": "aspi-arcade-server",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Partage des pièces Aspi Arcade entre les téléphones d'une maison",
+  "main": "index.js",
+  "scripts": { "start": "node index.js", "test": "node --test test.js" }
+}
