@@ -1,0 +1,74 @@
+partdown 2
+part "Phone cradle" {
+  material "PETG"
+  color "#3a3d42"
+  made by print(walls: 4, infill: 40)
+  or made by print(process: "SLS"), material "PA12"
+
+  param min_w: length = 64 in 55..75 "Narrowest phone"
+  param travel: length = 22 in 10..30 "Sliding jaw travel"
+  param depth: length = 13 in 8..16 "Deepest phone with case"
+  param grip_h: length = 60 in 40..90 "Grip height"
+  param stem: length = 12 in 10..20 "Floor height above the pivot"
+  let wall = 3
+  let lip = 3
+  let y_front = -depth / 2
+  let y_back = depth / 2
+  let fixed_x = -min_w / 2
+  let plate_right = min_w / 2 + travel + 19
+  let z0 = stem
+  // why: the floor stops short of the sliding jaw's lip at its narrowest
+  let floor_end = min_w / 2 - lip - 0.6
+
+  // Floor the phone stands on
+  sketch floor_plan on xy(z0) {
+    outline = rect(min_w / 2 + floor_end + wall, depth + 2 * wall, center: [fixed_x - wall + (min_w / 2 + floor_end + wall) / 2, 0], corner: 2)
+  }
+  floor = extrude(floor_plan, 3)
+
+  // Back plate behind the phone, carrying the sliding jaw's slot
+  sketch back_plan on xz(-y_back - wall) {
+    outline = rect(plate_right - fixed_x + wall, grip_h, center: [(plate_right + fixed_x - wall) / 2, z0 + grip_h / 2], corner: 2)
+  }
+  back_plate = extrude(back_plan, wall)
+
+  // Fixed jaw with a lip over the screen edge
+  sketch jaw_plan on xy(z0) {
+    side = rect(wall, depth + wall, center: [fixed_x - wall / 2, (y_front - wall + y_back) / 2])
+    front = rect(wall + lip, wall, center: [fixed_x - wall + (wall + lip) / 2, y_front - wall / 2])
+    outline = side + front
+  }
+  jaw = extrude(jaw_plan, grip_h)
+
+  // Gap in the floor for a charging cable
+  sketch cable_plan on xy(z0) {
+    outline = rect(20, depth + wall + 1, center: [0, (y_front - wall - 1 + y_back) / 2])
+  }
+  cable = cut(cable_plan, depth: 5, from: -1)
+
+  // why: one long slot lets the jaw slide 22 mm, keyed so it can't turn
+  sketch slot_plan on xz(-y_back - wall) {
+    outline = slot(from: [min_w / 2 + 9.4, z0 + 20], to: [min_w / 2 + travel + 12.6, z0 + 20], width: 5.6)
+  }
+  slide_slot = cut(slot_plan)
+
+  // Stem down to the knuckle
+  sketch fin_plan on yz(-2.5) {
+    outline = rect(18.5, z0 + 1, center: [0.25, (z0 + 1) / 2]) + circle(d: 18)
+  }
+  fin = extrude(fin_plan, 5)
+
+  // Ridges that sit in the saddle's grooves
+  sketch ridge_r_plan on yz(2.5) { outline = spin(rect(5, 1.2, center: [6, 0]), count: 24) }
+  ridges_r = extrude(ridge_r_plan, 0.6)
+  sketch ridge_l_plan on yz(-3.1) { outline = spin(rect(5, 1.2, center: [6, 0]), count: 24) }
+  ridges_l = extrude(ridge_l_plan, 0.6)
+
+  frame axle = place(origin: [10, 0, 0], z: [1, 0, 0])
+  axle_hole = hole(axle, at: [0, 0], d: 5.5)
+
+
+  frame print_bed = place(back_plate.back, at: [0, z0 + 30])
+  frame pivot = place(origin: [0, 0, 0], z: [-1, 0, 0], x: [0, 1, 0])
+  frame rail = place(origin: [min_w / 2, 0, 0], z: [1, 0, 0], x: [0, 1, 0])
+}

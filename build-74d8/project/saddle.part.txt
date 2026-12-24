@@ -1,0 +1,66 @@
+partdown 2
+part "Saddle" {
+  material "PETG"
+  color "#3a3d42"
+  made by print(walls: 4, infill: 40)
+  or made by print(process: "SLS"), material "PA12"
+
+  param tank_d: length = 73.2 in 50..110 "Tank diameter (23 cm around)"
+  param pad: length = 1 in 0..3 "Foam pad under the saddle"
+  param wall: length = 5 in 3..8 "Saddle thickness"
+  param width: length = 44 in 30..60 "Saddle width"
+  param strap_w: length = 20 in 15..30 "Strap width"
+  let r_in = tank_d / 2 + pad
+  let r_out = r_in + wall
+  let r_mid = (r_in + r_out) / 2
+  let pivot_z = r_out + 14
+
+  // why: a 120 degree arc grips the tank without hiding the release buttons on its sides
+  sketch shell_plan on xz {
+    ring = circle(r: r_out) - circle(r: r_in)
+    wedge = polygon([[0, 0], [100 * cos(30 deg), 100 * sin(30 deg)], [100 * cos(30 deg), 110], [-100 * cos(30 deg), 110], [-100 * cos(30 deg), 100 * sin(30 deg)]])
+    outline = ring & wedge
+  }
+  saddle = extrude(shell_plan, width, both: true)
+
+  // Strap slots near both ends of the arc
+  sketch slot_plan on xz {
+    slot_r = rect(wall + 8, 3.6, center: [r_mid * cos(41 deg), r_mid * sin(41 deg)], turn: 41 deg)
+    outline = slot_r + mirror(slot_r, across: y)
+  }
+  strap_slots = cut(slot_plan, depth: strap_w + 2, both: true)
+
+  // Relief under the arc tips so the strap passes under them without lifting the saddle
+  sketch relief_plan on xz {
+    band = circle(r: r_in + 2) - circle(r: r_in - 3)
+    tip = polygon([[0, 0], [100 * cos(25 deg), 100 * sin(25 deg)], [100 * cos(41 deg), 100 * sin(41 deg)]])
+    outline = (band & tip) + mirror(band & tip, across: y)
+  }
+  strap_relief = cut(relief_plan, depth: strap_w + 2, both: true)
+
+  // Two knuckle fins that hold the cradle's fin between them
+  // why: the fins run the full saddle width and lean at 45 degrees, so the saddle prints on its end with no supports
+  let zb = r_out - 1.5
+  sketch fin_plan on yz(2.7) {
+    web = polygon([[-width / 2, zb], [width / 2, zb], [9, pivot_z], [-9 * cos(45 deg), pivot_z + 9 * sin(45 deg)], [-width / 2, pivot_z + 9 * sin(45 deg) - (width / 2 - 9 * cos(45 deg))]])
+    outline = web + circle(d: 18, center: [0, pivot_z])
+  }
+  fin_r = extrude(fin_plan, 4)
+  fin_l = mirror(fin_r, across: yz)
+
+  // why: 24 grooves lock the tilt in 15 degree steps once the wing nut is tight
+  sketch groove_plan on yz(3.3) {
+    outline = move(spin(rect(5, 1.2, center: [6, 0]), count: 24), by: [0, pivot_z])
+  }
+  grooves_r = cut(groove_plan, depth: 0.6)
+  grooves_l = mirror(grooves_r, across: yz)
+
+  frame pivot_axis = place(origin: [12, 0, pivot_z], z: [1, 0, 0])
+  pivot_hole = hole(pivot_axis, at: [0, 0], d: 5.5)
+
+  frame print_bed = place(saddle.front, at: [0, r_mid])
+  frame pivot = place(origin: [0, 0, pivot_z], z: [1, 0, 0], x: [0, 1, 0])
+  frame bolt_seat = place(origin: [-6.7, 0, pivot_z], z: [-1, 0, 0], x: [0, 1, 0])
+  frame nut_seat = place(origin: [6.7, 0, pivot_z], z: [1, 0, 0], x: [0, 1, 0])
+  frame strap_seat = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

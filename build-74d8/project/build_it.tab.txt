@@ -1,0 +1,20 @@
+{"title": "Build it", "about": "Imprimer les pièces et monter le support", "show": "build", "format": "3.0",
+ "buy": [
+  {"name": "{material} filament, gris foncé", "parts": ["saddle.part", "cradle.part"], "note": "Environ {grams as mass}, pour : {parts}", "inputs": ["material = PETG or ABS"]},
+  {"name": "{material} filament, jaune", "parts": ["slider.part"], "note": "Environ {grams as mass}, pour : {parts}", "inputs": ["material = PETG or ABS"]},
+  {"name": "Mousse adhésive 1 mm (néoprène ou EVA)", "note": "Une bande d'au moins {saddle.width as length} × {saddle.r_in * 2.1 as length}, pour l'intérieur de la selle", "count": 1},
+  {"name": "Rondelle M5 (DIN 125)", "note": "Une sous chaque écrou papillon", "count": 2}],
+ "tools": ["Clé Allen 4 mm", "Ciseaux"],
+ "inputs": ["60 mm <= saddle.tank_d <= 80 mm", "30 mm <= saddle.width <= 60 mm", "20 mm <= saddle.strap_w <= 25 mm", "1 mm <= saddle.pad <= 3 mm", "55 mm <= cradle.min_w <= 75 mm", "10 mm <= cradle.travel <= 30 mm", "8 mm <= cradle.depth <= 16 mm", "40 mm <= cradle.grip_h <= 90 mm"],
+ "before": [
+  {"title": "Mesurer le réservoir", "note": "Entoure le réservoir d'une bande de papier, là où ira la selle.\nDivise sa longueur par 3,14 : c'est le diamètre.\nIl est réglé ici sur {saddle.tank_d as length}.\nS'il diffère de plus de 1 mm, change Tank diameter avant d'imprimer."}],
+ "flexible": ["strap"],
+ "steps": [
+  {"title": "Coller la mousse dans la selle", "note": "Coupe la mousse à la largeur de la selle.\nColle-la sur toute la face courbe intérieure.\nElle évite que la selle glisse ou raye le réservoir.", "moves": [{"on": "saddle", "up": "-z"}]},
+  {"title": "Poser la nacelle entre les ailettes", "note": "Glisse la languette de la nacelle entre les deux ailettes de la selle.\nAligne les trous.", "moves": [{"add": "cradle", "on": "saddle", "from": "+z"}]},
+  {"title": "Passer la vis de la rotule", "note": "Pousse la vis M5 × 20 à travers les trois trous.\nMets une rondelle, puis l'écrou papillon.\nSerre juste assez pour que ça tienne.", "moves": [{"add": "pivot_bolt", "on": "saddle", "from": "-x"}, {"add": "pivot_nut", "on": "pivot_bolt", "from": "+x", "by": "screw", "with": "hand"}]},
+  {"title": "Placer la mâchoire mobile", "note": "Pose la mâchoire jaune contre la plaque arrière.\nSon ergot entre dans la fente.", "moves": [{"add": "slider", "on": "cradle", "from": "-y"}]},
+  {"title": "Visser la mâchoire mobile", "note": "Passe la vis M5 × 16 dans la mâchoire et la fente.\nAjoute une rondelle et l'écrou papillon derrière.\nLaisse-la desserrée pour l'instant.", "moves": [{"add": "lock_bolt", "on": "slider", "from": "-y"}, {"add": "lock_nut", "on": "lock_bolt", "from": "+y", "by": "screw", "with": "hand"}]},
+  {"title": "Fixer la selle sur le réservoir", "note": "Passe la sangle dans les deux fentes de la selle.\nPose la selle sur le dessus du réservoir, mousse contre lui.\nFais le tour du réservoir et serre fort la sangle.\nPour vider le réservoir, ouvre la sangle.", "moves": [{"add": "strap", "on": "saddle", "from": "-z"}]},
+  {"title": "Serrer le téléphone", "note": "Pose le téléphone sur le fond, écran vers toi.\nPousse la mâchoire jaune contre son bord.\nSerre son écrou papillon.\nVérifie qu'il ne bouge pas en le secouant.", "show": ["cradle", "slider"]},
+  {"title": "Régler l'angle", "note": "Desserre l'écrou de la rotule.\nIncline la nacelle : elle se bloque par crans de 15°.\nLa caméra doit voir l'embout au sol.\nResserre l'écrou à la main."}]}

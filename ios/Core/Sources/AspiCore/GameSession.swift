@@ -12,13 +12,6 @@ public struct Dice {
     public mutating func range(_ a: Double, _ b: Double) -> Double { a + (b - a) * next() }
 }
 
-extension Trail {
-    /// Case de la grille d'un point du repère de la pièce, nil hors grille.
-    public static func index(_ x: Double, _ z: Double) -> Int? {
-        let ix = Int((x / cell).rounded(.down)) + size / 2, iz = Int((z / cell).rounded(.down)) + size / 2
-        return ix >= 0 && iz >= 0 && ix < size && iz < size ? iz * size + ix : nil
-    }
-}
 
 /// Une partie d'Aspi Arcade : pièces d'or à faire passer au vert, combo, pièce géante, monstre de poussière, boss final.
 /// Tout est dans le repère de la pièce. Une case compte comme « verte » quand elle a été assez aspirée.
@@ -31,17 +24,27 @@ public struct GameSession {
     }
     public enum Event: Equatable {
         case coin(points: Int, value: Int), giant(points: Int), spawnGiant, monster, monsterDown(points: Int), escaped
-        case bossStart, bossWin(total: Int), bossFail, multUp(Int), comboLost, end
+        case bossStart, bossWin(total: Int), bossFail, multUp(Int), comboLost, timeBonus(points: Int, saved: Double), end
     }
     public static let maxMult = 8, comboStep = 6.0, idleLimit = 3.0, fastLimit = 1.0, bossTime = 30.0, maxCoins = 6
 
-    /// nil : jusqu'à ce que la pièce soit faite (au plus 15 min).
+    /// nil : jusqu'à ce que la pièce soit faite (au plus 15 min, ou deux fois le temps de référence).
     public let duration: Double?
+    /// Découverte : première fois dans la pièce, sans chrono ni boss ; c'est le joueur qui dit quand elle est finie.
+    public let discover: Bool
+    /// Temps mis la première fois (ou record) pour faire toute la pièce : le battre rapporte un bonus.
+    public let refTime: Double?
+    public static let bonusPerSecond = 20
     public private(set) var elapsed = 0.0, score = 0, coins = 0, mult = 1, combo = 0.0
     public private(set) var items: [Item] = []
     public private(set) var bossDone = false, bossWon = false, over = false
     private var dice: Dice, nextId = 0, lastDone = 0, idle = 0.0, fast = 0.0, nextSpecial = 25.0, specialNo = 0, nextCoin = 0.0
-    public init(duration: Double?, seed: UInt64 = UInt64(Date().timeIntervalSince1970 * 1000)) { self.duration = duration; dice = Dice(seed) }
+    public private(set) var bonus = 0
+    public init(duration: Double?, discover: Bool = false, refTime: Double? = nil, seed: UInt64 = UInt64(Date().timeIntervalSince1970 * 1000)) {
+        self.duration = discover ? nil : duration; self.discover = discover; self.refTime = refTime; dice = Dice(seed)
+    }
+    /// Pièce entière jusqu'à 100 % : temps maximum.
+    var cap: Double { discover ? 3600 : max(900, (refTime ?? 0) * 2) }
     public var left: Double? { duration.map { max(0, $0 - elapsed) } }
     public var boss: Item? { items.first { $0.kind == .boss } }
 
@@ -133,7 +136,7 @@ public struct GameSession {
             }
         }
         // Surprises : pièce géante et monstre, en alternance
-        let room = duration.map { $0 - elapsed > Self.bossTime + 20 } ?? (percent < 80)
+        let room = discover || (duration.map { $0 - elapsed > Self.bossTime + 20 } ?? (percent < 80))
         if elapsed >= nextSpecial, !bossOn, room, !items.contains(where: { $0.kind == .giant || $0.kind == .monster }) {
             specialNo += 1; nextSpecial = elapsed + 35
             if specialNo % 2 == 1, let s = spot(near: n, radius: 0.12, from: 0.6, to: 1.8, neglectedFirst: true, trail: trail, days: days, today: today) {
@@ -144,7 +147,7 @@ public struct GameSession {
         }
         // Boss : les 30 dernières secondes, ou à 85 % de la pièce
         let bossTime = duration.map { $0 - elapsed <= Self.bossTime } ?? (percent >= 85)
-        if !bossDone, bossTime {
+        if !discover, !bossDone, bossTime {
             let before = items
             items.removeAll { $0.kind == .coin }
             if let s = spot(near: n, radius: 0.45, from: 0.6, to: 1.4, neglectedFirst: true, trail: trail, days: days, today: today) {
@@ -154,9 +157,13 @@ public struct GameSession {
         }
 
         // Fin
-        let timeUp = duration.map { elapsed >= $0 } ?? (percent >= 100 || elapsed >= 900)
+        let timeUp = duration.map { elapsed >= $0 } ?? ((!discover && percent >= 100) || elapsed >= cap)
         let bossPending = duration == nil && boss != nil
-        if timeUp || (duration == nil && bossDone && !bossPending && percent >= 85 && elapsed > 5) {
+        if timeUp || (!discover && duration == nil && bossDone && !bossPending && percent >= 85 && elapsed > 5) {
+            // Pièce finie plus vite que le temps de référence : bonus
+            if !discover, duration == nil, percent >= 100, let ref = refTime, elapsed < ref {
+                bonus = Int((ref - elapsed).rounded()) * Self.bonusPerSecond * mult; score += bonus; ev.append(.timeBonus(points: bonus, saved: ref - elapsed))
+            }
             if let b = boss, b.progress < 0.85 { ev.append(.bossFail) }
             items = []; over = true; ev.append(.end)
         }

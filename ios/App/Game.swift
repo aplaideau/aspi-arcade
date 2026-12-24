@@ -5,9 +5,17 @@ import SwiftUI
 
 /// Mode de jeu choisi avant la partie.
 enum GameMode: String, CaseIterable, Identifiable {
-    case five, ten, full, free
+    case discover, full, five, ten, free
     var id: String { rawValue }
-    var label: String { switch self { case .five: return "5 min"; case .ten: return "10 min"; case .full: return "Jusqu'à 100 %"; case .free: return "Libre, sans jeu" } }
+    var label: String { switch self { case .discover: return "Découverte, sans chrono"; case .five: return "5 min"; case .ten: return "10 min"; case .full: return "Jusqu'à 100 %"; case .free: return "Libre, sans jeu" } }
+    var about: String {
+        switch self {
+        case .discover: return "Première fois dans cette pièce : aspire-la en entier, à ton rythme, puis touche « Pièce finie ». Ton temps devient le temps à battre."
+        case .full: return "La partie finit quand tout le sol connu est vert. Le boss arrive à 85 %. Plus vite que ton record : bonus de points."
+        case .five, .ten: return "Partie courte : un maximum de points avant la fin du chrono. Le boss arrive dans les 30 dernières secondes."
+        case .free: return "Juste la trace au sol, sans pièces ni chrono."
+        }
+    }
     var duration: Double? { switch self { case .five: return 300; case .ten: return 600; default: return nil } }
 }
 
@@ -72,6 +80,22 @@ final class GameLayer {
             color.setStroke(); c.cgContext.setLineWidth(10); c.cgContext.setLineDash(phase: 0, lengths: [26, 14]); c.cgContext.strokeEllipse(in: CGRect(x: 8, y: 8, width: 240, height: 240))
         }
     }
+    private static let shadow = UIGraphicsImageRenderer(size: CGSize(width: 128, height: 128)).image { c in
+        let g = CGGradient(colorsSpace: nil, colors: [UIColor(white: 0, alpha: 0.55).cgColor, UIColor(white: 0, alpha: 0).cgColor] as CFArray, locations: [0, 1])!
+        c.cgContext.drawRadialGradient(g, startCenter: CGPoint(x: 64, y: 64), startRadius: 0, endCenter: CGPoint(x: 64, y: 64), endRadius: 64, options: [])
+    }
+    private static let fillDisc = UIGraphicsImageRenderer(size: CGSize(width: 128, height: 128)).image { c in
+        UIColor(Color.mint).withAlphaComponent(0.45).setFill(); c.cgContext.fillEllipse(in: CGRect(x: 2, y: 2, width: 124, height: 124))
+    }
+    private static let coinFace = UIGraphicsImageRenderer(size: CGSize(width: 64, height: 64)).image { c in
+        UIColor(Color.gold).setFill(); c.fill(CGRect(x: 0, y: 0, width: 64, height: 64))
+        UIColor(red: 0.85, green: 0.55, blue: 0.05, alpha: 1).setStroke(); c.cgContext.setLineWidth(5); c.cgContext.strokeEllipse(in: CGRect(x: 10, y: 10, width: 44, height: 44))
+    }
+    /// Disque posé à plat sur le sol (dans le repère de l'objet).
+    private func floorDisc(radius: Double, image: UIImage, name: String?, y: Float) -> SCNNode {
+        let p = SCNPlane(width: radius * 2, height: radius * 2); p.firstMaterial = Self.flat(image); p.firstMaterial?.writesToDepthBuffer = false
+        let d = SCNNode(geometry: p); d.eulerAngles.x = -.pi / 2; d.position.y = y; d.name = name; return d
+    }
     private static func flat(_ c: Any) -> SCNMaterial { let m = SCNMaterial(); m.lightingModel = .constant; m.diffuse.contents = c; m.isDoubleSided = true; m.diffuse.magnificationFilter = .nearest; return m }
     private let purple = UIColor(red: 0.71, green: 0.55, blue: 1, alpha: 1), red = UIColor(Color.hot)
 
@@ -85,20 +109,23 @@ final class GameLayer {
         for it in items {
             let n = nodes[it.id] ?? make(it)
             n.opacity = it.fading && blink ? 0.3 : 1
+            // Disque vert qui grandit avec la part de sol déjà verte
+            if let f = n.childNode(withName: "fill", recursively: false) { let k = Float(max(0.05, min(1, it.progress))); f.scale = SCNVector3(k, k, 1) }
         }
     }
     private func make(_ it: GameSession.Item) -> SCNNode {
         let n = SCNNode(); n.position = SCNVector3(it.x, 0, it.z)
         switch it.kind {
         case .coin, .giant:
-            let r = it.kind == .giant ? 0.1 : 0.05
-            let g = SCNCylinder(radius: r, height: r * 0.28)
-            g.materials = [Self.flat(UIColor(red: 0.9, green: 0.6, blue: 0.07, alpha: 1)), Self.flat(UIColor(Color.gold)), Self.flat(UIColor(Color.gold))]
-            let disc = SCNNode(geometry: g); disc.eulerAngles.x = .pi / 2
-            let spin = SCNNode(); spin.addChildNode(disc); spin.position.y = Float(r + 0.015)
-            spin.runAction(.repeatForever(.rotateBy(x: 0, y: .pi * 2, z: 0, duration: it.kind == .giant ? 1.2 : 1.6)))
-            spin.runAction(.repeatForever(.sequence([.moveBy(x: 0, y: 0.02, z: 0, duration: 0.5), .moveBy(x: 0, y: -0.02, z: 0, duration: 0.5)])))
-            n.addChildNode(spin)
+            // Jeton posé à plat sur le sol, qui tourne sur lui-même, avec son ombre et un anneau doré
+            let r = it.kind == .giant ? 0.1 : 0.06
+            let g = SCNCylinder(radius: r, height: 0.012)
+            g.materials = [Self.flat(UIColor(red: 0.9, green: 0.6, blue: 0.07, alpha: 1)), Self.flat(Self.coinFace), Self.flat(Self.coinFace)]
+            let disc = SCNNode(geometry: g); disc.position.y = 0.012
+            disc.runAction(.repeatForever(.rotateBy(x: 0, y: .pi * 2, z: 0, duration: it.kind == .giant ? 1.6 : 2.2)))
+            n.addChildNode(floorDisc(radius: r * 1.15, image: Self.shadow, name: nil, y: 0.002))
+            n.addChildNode(floorDisc(radius: it.radius + 0.03, image: Self.ring(UIColor(Color.gold)), name: nil, y: 0.003))
+            n.addChildNode(disc)
         case .monster, .boss:
             let col = it.kind == .boss ? red : purple, size = it.kind == .boss ? 0.6 : 0.32
             let p = SCNPlane(width: size, height: size * 15 / 16); p.firstMaterial = Self.flat(Self.monster(col)); p.firstMaterial?.transparencyMode = .aOne
@@ -107,8 +134,10 @@ final class GameLayer {
             let z = SCNPlane(width: it.radius * 2, height: it.radius * 2); z.firstMaterial = Self.flat(Self.ring(col)); z.firstMaterial?.writesToDepthBuffer = false
             let zone = SCNNode(geometry: z); zone.eulerAngles.x = -.pi / 2; zone.position.y = 0.004
             zone.runAction(.repeatForever(.rotateBy(x: 0, y: 0, z: .pi * 2, duration: 8)))
+            n.addChildNode(floorDisc(radius: size * 0.3, image: Self.shadow, name: nil, y: 0.002))
             n.addChildNode(zone); n.addChildNode(m)
         }
+        n.addChildNode(floorDisc(radius: it.radius, image: Self.fillDisc, name: "fill", y: 0.005))
         n.scale = SCNVector3(0.2, 0.2, 0.2); n.runAction(.scale(to: 1, duration: 0.2))
         root.addChildNode(n); nodes[it.id] = n
         return n
@@ -130,6 +159,7 @@ final class ScoreStore {
 struct SetupView: View {
     @ObservedObject var ar: ARController
     @State private var letters: [Character] = ["A", "A", "A"]
+    @State private var startAfter = false
     var body: some View {
         VStack(spacing: 18) {
             ScrollView {
@@ -139,7 +169,7 @@ struct SetupView: View {
                     Text("Ton pseudo").font(.pixel(13)).foregroundStyle(Color.mint)
                     HStack(spacing: 14) { ForEach(0..<3, id: \.self) { i in wheel(i) } }.frame(maxWidth: .infinity)
                     Text("La partie").font(.pixel(13)).foregroundStyle(Color.mint)
-                    ForEach(GameMode.allCases.filter { $0 != .full || ar.canPlayFull }) { m in
+                    ForEach(GameMode.allCases.filter { ar.canPlayFull ? $0 != .discover : ($0 == .discover || $0 == .free) }) { m in
                         Button { ar.mode = m } label: {
                             Text(m.label).font(.strong).frame(maxWidth: .infinity, minHeight: 50)
                                 .foregroundStyle(ar.mode == m ? Color.gold : .ink)
@@ -147,12 +177,17 @@ struct SetupView: View {
                                 .overlay(RoundedRectangle(cornerRadius: 10).stroke(ar.mode == m ? Color.gold : .line, lineWidth: 2))
                         }
                     }
-                    Text(ar.mode == .free ? "Juste la trace au sol, sans pièces ni chrono." : "Fais passer le sol au vert sous les pièces d'or pour les gagner. Ne t'arrête pas et ne va pas trop vite : le combo monte jusqu'à x8. Les 30 dernières secondes, rends la zone du boss toute verte pour doubler ton score.")
-                        .font(.text).foregroundStyle(Color.dim)
+                    Text(ar.mode.about).font(.text).foregroundStyle(Color.dim)
+                    if let t = ar.pendingRoom.flatMap({ $0.bestTime ?? $0.refTime }) { Text("Temps à battre : " + String(format: "%d:%02d", Int(t) / 60, Int(t) % 60)).font(.strong).foregroundStyle(Color.gold) }
+                    Button("Comment jouer ?") { ar.showTuto = true }.font(.strong).foregroundStyle(Color.mint).frame(minHeight: 44)
                 }
             }
-            Button("C'EST PARTI") { ar.player = String(letters); ar.begin(ar.pendingRoom) }.buttonStyle(ArcadeButton(kind: .main))
-        }.foregroundStyle(Color.ink).padding(20).onAppear { letters = Array(ar.player.padding(toLength: 3, withPad: "A", startingAt: 0).prefix(3)) }
+            Button("C'EST PARTI") {
+                ar.player = String(letters)
+                if ar.mode != .free && !UserDefaults.standard.bool(forKey: "tutoVu") { startAfter = true; ar.showTuto = true } else { ar.begin(ar.pendingRoom) }
+            }.buttonStyle(ArcadeButton(kind: .main))
+        }.foregroundStyle(Color.ink).padding(20)
+        .sheet(isPresented: $ar.showTuto, onDismiss: { if startAfter { startAfter = false; ar.begin(ar.pendingRoom) } }) { TutorialView { UserDefaults.standard.set(true, forKey: "tutoVu"); ar.showTuto = false } }.onAppear { letters = Array(ar.player.padding(toLength: 3, withPad: "A", startingAt: 0).prefix(3)) }
     }
     private func wheel(_ i: Int) -> some View {
         func turn(_ d: Int) { let c = Int(letters[i].asciiValue ?? 65) - 65; letters[i] = Character(UnicodeScalar(UInt8(65 + (c + d + 26) % 26))) }
@@ -181,6 +216,15 @@ struct GameHUD: View {
                     .padding(14).background(RoundedRectangle(cornerRadius: 12).fill(Color.base.opacity(0.75))).id(ar.flashId).transition(.scale.combined(with: .opacity))
             }
             Spacer()
+            if let a = ar.pointer {
+                Image(systemName: "arrowtriangle.up.fill").font(.system(size: 44)).foregroundStyle(ar.pointerGold ? Color.gold : Color.hot)
+                    .shadow(color: .black, radius: 0, x: 2, y: 2).rotationEffect(.radians(a))
+                    .offset(x: sin(a) * 120, y: -cos(a) * 120).accessibilityLabel("Par là")
+            }
+            if let h = ar.help {
+                Text(h).font(.strong).multilineTextAlignment(.center).padding(.horizontal, 12).padding(.vertical, 8)
+                    .frame(maxWidth: .infinity).background(RoundedRectangle(cornerRadius: 10).fill(Color.base.opacity(0.8)))
+            }
             HStack(alignment: .bottom) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("x\(ar.mult)").font(.pixel(30)).foregroundStyle(Color.mint)
@@ -195,12 +239,13 @@ struct GameHUD: View {
 
 /// En tête du bilan après une partie.
 struct GameOverView: View {
-    let record: GameRecord, best: GameRecord?, rank: Int
+    let record: GameRecord, best: GameRecord?, rank: Int, note: String?
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("SCORE").font(.pixel(13)).foregroundStyle(Color.mint)
             Text(record.score.formatted(.number.locale(Locale(identifier: "fr_BE")))).font(.pixel(38)).foregroundStyle(Color.gold).minimumScaleFactor(0.5).lineLimit(1)
             Text("\(record.coins) pièces · " + (record.boss ? "boss vaincu, score doublé !" : "le boss s'est échappé")).font(.strong)
+            if let t = note { Text(t).font(.strong).foregroundStyle(Color.mint) }
             if rank == 1 { Text("NOUVEAU RECORD !").font(.pixel(16)).foregroundStyle(Color.hot) }
             else if let b = best { Text("Record à battre : \(b.who), \(b.score.formatted(.number.locale(Locale(identifier: "fr_BE"))))").font(.text).foregroundStyle(Color.dim) }
         }.frame(maxWidth: .infinity, alignment: .leading).padding(16).background(RoundedRectangle(cornerRadius: 12).fill(Color.panel))
@@ -232,6 +277,35 @@ struct ScoresView: View {
                     Text(r.score.formatted(.number.locale(Locale(identifier: "fr_BE")))).font(.pixel(14)).foregroundStyle(Color.gold)
                 }.padding(.vertical, 12).overlay(alignment: .bottom) { Rectangle().fill(Color.line).frame(height: 1) }
             } } }
+        }.foregroundStyle(Color.ink).padding(22).background(Color.base.ignoresSafeArea()).preferredColorScheme(.dark)
+    }
+}
+
+
+/// Trois écrans pour comprendre le jeu, avant la première partie (et depuis « Comment jouer ? »).
+struct TutorialView: View {
+    let done: () -> Void
+    @State private var page = 0
+    private let pages: [(String, String, Color)] = [
+        ("LES PIÈCES D'OR", "Des pièces d'or apparaissent au sol, là où ce n'est pas encore propre. Passe dessus avec l'aspirateur, deux fois ou en restant un peu : quand le sol sous la pièce devient vert, elle est à toi. Une flèche montre la plus proche.", .gold),
+        ("LE COMBO", "Continue à faire du vert sans t'arrêter : ton multiplicateur monte jusqu'à x8. Si tu vas trop vite (TROP VITE à l'écran) ou si tu t'arrêtes, il retombe à x1. Trop vite, le passage ne compte pas : la zone reste jaune.", .mint),
+        ("MONSTRE ET BOSS", "Un monstre de poussière se pose dans un cercle violet : rends tout le cercle vert avant qu'il s'enfuie. À la fin, le boss arrive dans un grand cercle rouge : rends-le vert pour doubler ton score !", .hot),
+    ]
+    var body: some View {
+        VStack(spacing: 20) {
+            TabView(selection: $page) {
+                ForEach(0..<pages.count, id: \.self) { i in
+                    VStack(alignment: .leading, spacing: 18) {
+                        Text("\(i + 1) / \(pages.count)").font(.pixel(11)).foregroundStyle(Color.dim)
+                        Text(pages[i].0).font(.pixel(20)).foregroundStyle(pages[i].2)
+                        if i == 2 { Image(uiImage: GameLayer.monster(UIColor(red: 0.71, green: 0.55, blue: 1, alpha: 1))).resizable().interpolation(.none).frame(width: 96, height: 90) }
+                        else { Circle().fill(pages[i].2).frame(width: 80, height: 80).overlay(Circle().stroke(Color.base, lineWidth: 6).padding(14)) }
+                        Text(pages[i].1).font(.text).fixedSize(horizontal: false, vertical: true)
+                        Spacer()
+                    }.padding(.horizontal, 4).tag(i)
+                }
+            }.tabViewStyle(.page(indexDisplayMode: .always))
+            Button(page < pages.count - 1 ? "SUIVANT" : "J'AI COMPRIS") { if page < pages.count - 1 { withAnimation { page += 1 } } else { done() } }.buttonStyle(ArcadeButton(kind: .main))
         }.foregroundStyle(Color.ink).padding(22).background(Color.base.ignoresSafeArea()).preferredColorScheme(.dark)
     }
 }

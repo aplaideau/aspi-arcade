@@ -99,15 +99,25 @@ final class CoreTests: XCTestCase {
         var z = CleaningRun()
         XCTAssertNil(z.find(m, image: sc.render(s1.pose, nozzle: s1.n, yaw: s1.yaw, gain: 1, hidden: true, frame: 9), pose: s1.pose, lens: sc.lens, floorY: 0))
     }
-    func testDose() {
-        var t = Trail(needed: 0.5); let go = { (tt: inout Trail, d: Double) in tt.paint(from: V3(0.01, 0, 0.01), to: V3(0.01, 0, 1.0), dx: 1, dz: 0, width: 0.25, dose: d) }
-        go(&t, 0.3); XCTAssertEqual(t.done, 0); XCTAssertGreaterThan(t.count, 0)
-        go(&t, 0); XCTAssertEqual(t.done, 0)                                   // passer trop vite ne compte pas
-        go(&t, 0.25); XCTAssertEqual(t.done, t.count); XCTAssertEqual(t.doneArea, t.area, accuracy: 1e-9)
+    func testPasses() {
+        var t = Trail(needed: 2); let go = { (tt: inout Trail, time: Double, ok: Bool) in tt.paint(from: V3(0.01, 0, 0.01), to: V3(0.01, 0, 1.0), dx: 1, dz: 0, width: 0.25, time: time, counts: ok) }
+        go(&t, 0, true); XCTAssertEqual(t.done, 0); XCTAssertGreaterThan(t.count, 0)
+        go(&t, 1, false); XCTAssertEqual(t.done, 0)                              // passer trop vite ne compte pas
+        go(&t, 1.1, true); XCTAssertEqual(t.done, 0)                             // collé au précédent : même passage
+        go(&t, 2, true); XCTAssertEqual(t.done, t.count); XCTAssertEqual(t.doneArea, t.area, accuracy: 1e-9)
         // Embout immobile : la zone sous la brosse finit verte
-        var s = Trail(needed: 0.5); for _ in 0..<40 { s.paint(from: V3(0.3, 0, 0.3), to: V3(0.3, 0, 0.3), dx: 1, dz: 0, width: 0.25, dose: 1.0 / 60) }
+        var s = Trail(needed: 2); for k in 0..<60 { s.paint(from: V3(0.3, 0, 0.3), to: V3(0.3, 0, 0.3), dx: 1, dz: 0, width: 0.25, time: Double(k) / 60) }
         XCTAssertGreaterThan(s.done, 0); XCTAssertEqual(s.done, s.count)
         print("MESURE brosse immobile : \(s.count) cases vertes")
+    }
+    /// Deux bandes côte à côte décalées d'une demi-case : pas de trous jaunes entre elles.
+    func testNoSpeckles() {
+        var t = Trail(needed: 2)
+        for k in 0..<2 { for (n, x) in [0.0, 0.2125].enumerated() { t.paint(from: V3(x, 0, 0.0), to: V3(x, 0, 1.5), dx: 1, dz: 0, width: 0.23, time: Double(k * 10 + n * 3)) } }
+        var holes = 0
+        for iz in (Trail.size / 2 + 2)..<(Trail.size / 2 + 28) { for ix in (Trail.size / 2 - 1)...(Trail.size / 2 + 5) { if t.cells[iz * Trail.size + ix] == 1 { holes += 1 } } }
+        print("MESURE trous jaunes entre deux bandes : \(holes)")
+        XCTAssertEqual(holes, 0)
     }
     /// Même partie, limite de vitesse basse : moins de sol vert, et du temps « trop vite ».
     func testSpeedLimit() {
@@ -115,7 +125,7 @@ final class CoreTests: XCTestCase {
         print(String(format: "MESURE vitesse : moyenne %.2f m/s ; vert %.2f m² sans limite, %.2f m² limite 0,25 m/s ; trop vite %.0f %%", a.distance / a.time, a.trail.doneArea, b.trail.doneArea, b.tooFast / b.time * 100))
         XCTAssertGreaterThan(a.trail.doneArea, b.trail.doneArea * 1.3); XCTAssertGreaterThan(b.tooFast, 1); XCTAssertEqual(a.tooFast, 0)
         XCTAssertEqual(a.trail.area, b.trail.area, accuracy: a.trail.area * 0.05)
-        XCTAssertEqual(b.credit(0.1), 1); XCTAssertEqual(b.credit(0.3), 0); XCTAssertEqual(b.credit(0.2125), 0.5, accuracy: 0.01)
+        
     }
     func testTrailArea() { var t = Trail(); t.paint(from: V3(0.01, 0, 0.01), to: V3(0.01, 0, 1.99), dx: 1, dz: 0, width: 0.25); XCTAssertEqual(t.area, 0.5, accuracy: 0.12); let a = t.count; t.paint(from: V3(0.01, 0, 1.99), to: V3(0.01, 0, 0.01), dx: 1, dz: 0, width: 0.25); XCTAssertEqual(Double(t.count), Double(a), accuracy: 12); XCTAssertFalse(t.overflow); t.paint(from: V3(20, 0, 0), to: V3(20, 0, 0), dx: 1, dz: 0, width: 0.2); XCTAssertTrue(t.overflow) }
     func testWrongTaps() {
@@ -242,5 +252,19 @@ final class GameTests: XCTestCase {
         XCTAssertFalse(g.over)
         ev = g.frame(dt: 1, trail: Trail(), days: [], today: 10, nozzle: here, tooFast: false, paused: false, percent: 100)
         XCTAssertTrue(g.over); XCTAssertTrue(ev.contains(.end))
+    }
+
+    /// Découverte : pas de boss, pas de fin automatique même à 100 %.
+    func testDiscoverHasNoBossNorEnd() {
+        var g = GameSession(duration: 300, discover: true, seed: 6); let here = V3(0, 0, 0); var ev: [GameSession.Event] = []
+        for _ in 0..<400 { ev += g.frame(dt: 1, trail: Trail(), days: [], today: 10, nozzle: here, tooFast: false, paused: false, percent: 100) }
+        XCTAssertNil(g.duration); XCTAssertFalse(g.over); XCTAssertFalse(ev.contains(.bossStart)); XCTAssertNil(g.boss)
+    }
+    /// Pièce finie plus vite que le temps de référence : bonus.
+    func testTimeBonus() {
+        var g = GameSession(duration: nil, refTime: 120, seed: 7); let here = V3(0, 0, 0)
+        _ = g.frame(dt: 60, trail: Trail(), days: [], today: 10, nozzle: here, tooFast: false, paused: false, percent: 50)
+        let ev = g.frame(dt: 1, trail: Trail(), days: [], today: 10, nozzle: here, tooFast: false, paused: false, percent: 100)
+        XCTAssertTrue(g.over); XCTAssertTrue(ev.contains { if case .timeBonus = $0 { return true }; return false }); XCTAssertEqual(g.bonus, 59 * GameSession.bonusPerSecond)
     }
 }

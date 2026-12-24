@@ -1,0 +1,15 @@
+partdown 2
+part "Hook and loop strap" {
+  material "Nylon webbing" (density: 0.0011 g/mm3)
+  color "#26282c"
+  bought
+  designation "Hook and loop strap 20 mm x 300 mm"
+  // rough: the strap's loose end, folded back on itself, is left out
+  sketch band_plan on xz {
+    ring = circle(r: 38.1) - circle(r: 36.7)
+    span = polygon([[0, 0], [120 * cos(43 deg), 120 * sin(43 deg)], [130, 0], [130, -130], [-130, -130], [-130, 0], [-120 * cos(43 deg), 120 * sin(43 deg)]])
+    outline = ring & span
+  }
+  band = extrude(band_plan, 20, both: true)
+  frame seat = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

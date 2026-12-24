@@ -1,0 +1,19 @@
+partdown 2
+assembly "Support iPhone pour Rowenta X-Pert" {
+  use saddle = part("saddle.part")
+  use cradle = part("cradle.part")
+  use slider = part("slider.part")
+  use strap = part("strap.part")
+  use pivot_bolt = part("bolt.part", length: 20)
+  use pivot_nut = part("wingnut.part")
+  use lock_bolt = part("bolt.part", length: 16)
+  use lock_nut = part("wingnut.part")
+
+  joint tilt = revolute(saddle.pivot, cradle.pivot, limit: -45..45 deg, at: 0 deg)
+  joint width = prismatic(cradle.rail, slider.seat, limit: 0..22, at: 11.6, same_way: true)
+  joint strap_on = fixed(saddle.strap_seat, strap.seat, same_way: true)
+  joint pivot_bolt_on = fixed(saddle.bolt_seat, pivot_bolt.seat)
+  joint pivot_nut_on = fixed(saddle.nut_seat, pivot_nut.seat)
+  joint lock_bolt_on = fixed(slider.bolt_seat, lock_bolt.seat)
+  joint lock_nut_on = fixed(slider.nut_seat, lock_nut.seat)
+}

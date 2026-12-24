@@ -1,0 +1,14 @@
+partdown 2
+part "Hex socket bolt" {
+  material "304 stainless"
+  color "#b8bcc2"
+  bought
+  designation "ISO 4762 M5 x {length}"
+  param length: length = 20 in 10..40 "Length"
+  sketch head_plan on xy(-5) { outline = circle(d: 8.5) }
+  head = extrude(head_plan, 5)
+  socket = hole(head.start, at: [0, 0], d: 4.4, depth: 3)
+  sketch shank_plan on xy { outline = circle(d: 5) }
+  shank = extrude(shank_plan, length)
+  frame seat = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

@@ -122,7 +122,7 @@ struct RunView: View {
             case .run:
                 HStack(spacing: 12) {
                     Button("Recaler l'embout") { ar.recalibrate() }.buttonStyle(ArcadeButton())
-                    Button("Terminer") { if ar.gameOn { ar.endGame() } else { ar.stage = .finish } }.buttonStyle(ArcadeButton())
+                    Button(ar.discovering ? "Pièce finie" : "Terminer") { if ar.gameOn { ar.endGame() } else { ar.stage = .finish } }.buttonStyle(ArcadeButton(kind: ar.discovering ? .ok : .plain))
                 }
             case .finish:
                 Tip(title: nil, text: "Remets l'embout exactement contre ton repère de départ, marqué d'une croix rouge.")
@@ -148,7 +148,7 @@ struct ReportView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 Text(ar.lastGame != nil ? "Fin de partie" : "Bilan").font(.pixel(21)).foregroundStyle(Color.gold)
-                if let g = ar.lastGame { GameOverView(record: g, best: ar.lastBest, rank: ar.lastRank) }
+                if let g = ar.lastGame { GameOverView(record: g, best: ar.lastBest, rank: ar.lastRank, note: ar.timeNote) }
                 if let m = ar.bigMap { Image(uiImage: m).resizable().interpolation(.none).aspectRatio(1, contentMode: .fit).clipShape(RoundedRectangle(cornerRadius: 12)).accessibilityLabel("Plan de la zone aspirée") }
                 Text("Vert : assez aspiré aujourd'hui. Jaune : passé trop vite ou pas assez longtemps, à repasser. Gris : fait ces 7 derniers jours. Rouge : oublié ou à refaire. Point rouge : départ, point jaune : arrivée.").font(.text).foregroundStyle(Color.dim)
                 if ar.room == nil && ar.stage == .report {
@@ -210,9 +210,9 @@ struct SettingsView: View {
                 Text("Plus vite que ça, le passage ne compte pas et la zone reste jaune.").font(.text).foregroundStyle(Color.dim)
             }
             VStack(alignment: .leading, spacing: 8) {
-                HStack { Text("Temps pour une zone verte").font(.strong); Spacer(); Text(f(ar.needed, "s")).font(.strong).foregroundStyle(Color.gold) }
-                Slider(value: $ar.needed, in: 0.2...2.0, step: 0.1).tint(Color.mint).accessibilityLabel("Temps pour une zone verte")
-                Text("Temps passé sous la brosse, en un ou plusieurs passages. Plus il est long, plus il faut prendre son temps.").font(.text).foregroundStyle(Color.dim)
+                HStack { Text("Passages pour une zone verte").font(.strong); Spacer(); Text("\(ar.needed)").font(.strong).foregroundStyle(Color.gold) }
+                Picker("Passages pour une zone verte", selection: $ar.needed) { ForEach(1...3, id: \.self) { Text("\($0)").tag($0) } }.pickerStyle(.segmented)
+                Text("Nombre de fois qu'il faut passer sur une zone pour qu'elle devienne verte. Rester un moment sur place compte aussi.").font(.text).foregroundStyle(Color.dim)
             }
             Spacer()
             Button("OK") { dismiss() }.buttonStyle(ArcadeButton(kind: .ok))

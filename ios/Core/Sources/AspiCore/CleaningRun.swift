@@ -23,7 +23,7 @@ public struct CleaningRun {
     public private(set) var running = false
     public private(set) var time = 0.0, distance = 0.0, seen = 0.0, paused = 0.0, estimated = 0.0
     /// Vitesse au-delà de laquelle l'aspiration ne compte plus (m/s), et temps d'aspiration pour qu'une zone soit verte (s).
-    public var speedLimit = 1.0, needed = 0.5
+    public var speedLimit = 1.0, needed = 2
     /// Vitesse actuelle de l'embout (m/s, lissée) et temps passé trop vite.
     public private(set) var speed = 0.0, tooFast = 0.0
     public var isTooFast: Bool { running && speed > speedLimit }
@@ -34,6 +34,9 @@ public struct CleaningRun {
     public private(set) var pause: Pause?
     public private(set) var tracked = false
     private var tracker: NozzleTracker?
+    /// Après un saut de l'embout, on attend qu'il reste stable avant de peindre (s).
+    public static let settleTime = 0.3
+    private var settle = 0.0
     private var half = Pt(0, 0), scale = 1.0, unseen = 0.0, previous: V3?, last: Double?, smooth: Pt?
     public init() {}
 
@@ -63,7 +66,7 @@ public struct CleaningRun {
     }
 
     public mutating func start() {
-        trail = Trail(needed: needed); time = 0; distance = 0; seen = 0; paused = 0; estimated = 0; speed = 0; tooFast = 0; events = []; heights = nil; previous = nil; pause = nil; running = true
+        trail = Trail(needed: needed); settle = 0; time = 0; distance = 0; seen = 0; paused = 0; estimated = 0; speed = 0; tooFast = 0; events = []; heights = nil; previous = nil; pause = nil; running = true
     }
     public mutating func stop() { running = false }
     /// Pause en cours de partie (pour recaler l'embout), sans effacer la trace.
@@ -110,13 +113,16 @@ public struct CleaningRun {
             if pause == w, !events.isEmpty { events[events.count - 1].duration += dt }
             else { events.append(Event(at: time, pause: w, duration: dt, recovered: false)) }
             previous = w == .jump ? here : nil
+            if w == .jump { settle = Self.settleTime }
         } else {
             if pause != nil, !events.isEmpty { events[events.count - 1].recovered = true }
+            // Juste après un saut, l'embout peut encore sauter entre deux endroits : on ne peint pas tant qu'il n'est pas stable
+            if settle > 0 { settle -= dt; previous = here; pause = nil; return }
             let from = previous ?? here
             let step = from.flat(to: here)
             if dt > 0 { speed += (step / dt - speed) * min(1, dt * 6) }
             if speed > speedLimit { tooFast += dt }
-            trail.paint(from: from, to: here, dx: dx, dz: dz, width: width, dose: dt * credit(speed)); distance += step; previous = here
+            trail.paint(from: from, to: here, dx: dx, dz: dz, width: width, time: time, counts: speed <= speedLimit); distance += step; previous = here
         }
         pause = why
     }

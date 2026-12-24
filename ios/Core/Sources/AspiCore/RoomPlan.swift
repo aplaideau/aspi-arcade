@@ -11,6 +11,8 @@ public struct RoomPlan: Codable, Identifiable, Equatable {
     public var sessions = 0
     /// Dernier jour où la pièce a été jouée, même sans zone assez aspirée.
     public var lastPlayed: Int32?
+    /// Temps de la première partie complète (Découverte), puis meilleur temps pour faire toute la pièce (s).
+    public var refTime: Double?, bestTime: Double?
     public private(set) var cells: [Int32] = []
     public private(set) var days: [Int32] = []
 

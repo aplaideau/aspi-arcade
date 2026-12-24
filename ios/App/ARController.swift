@@ -38,7 +38,7 @@ final class ARController: NSObject, ObservableObject, ARSessionDelegate {
     @Published var tooFast = false
     /// Réglages : vitesse maximum (m/s) et temps d'aspiration pour qu'une zone soit verte (s).
     @Published var speedLimit = UserDefaults.standard.object(forKey: "vitesseMax") as? Double ?? 1.0 { didSet { UserDefaults.standard.set(speedLimit, forKey: "vitesseMax") } }
-    @Published var needed = UserDefaults.standard.object(forKey: "tempsNecessaire") as? Double ?? 0.5 { didSet { UserDefaults.standard.set(needed, forKey: "tempsNecessaire") } }
+    @Published var needed = UserDefaults.standard.object(forKey: "passagesNecessaires") as? Int ?? 2 { didSet { UserDefaults.standard.set(needed, forKey: "passagesNecessaires") } }
     private let buzz = UINotificationFeedbackGenerator()
     private var lastBuzz = 0.0
     /// Recalage de l'embout en cours de partie : le chrono est en pause, la trace est gardée.
@@ -50,6 +50,14 @@ final class ARController: NSObject, ObservableObject, ARSessionDelegate {
     @Published private(set) var pendingRoom: RoomPlan?
     @Published private(set) var gameOn = false
     @Published var mult = 1
+    /// Phrase d'aide en bas de l'écran, et sens de la flèche vers l'objet le plus proche hors de l'écran (radians, 0 = vers le haut).
+    @Published var help: String?
+    @Published var pointer: Double?
+    @Published var pointerGold = true
+    @Published private(set) var discovering = false
+    @Published var showTuto = false
+    @Published private(set) var timeNote: String?
+    private var newRef: Double?, newBest: Double?
     @Published var score = 0
     @Published var comboFrac = 0.0
     @Published var coinsWon = 0
@@ -114,7 +122,8 @@ final class ARController: NSObject, ObservableObject, ARSessionDelegate {
     /// Écran de préparation de la partie, avant la caméra.
     func prepare(_ room: RoomPlan?) {
         pendingRoom = room; error = nil
-        if mode == .full && !canPlayFull { mode = .five }
+        // Pièce nouvelle : on la découvre d'abord en entier, sans chrono. Pièce connue : jusqu'à 100 % par défaut.
+        if canPlayFull { if mode == .discover { mode = .full } } else if mode != .free { mode = .discover }
         stage = .setup
     }
     /// « Jusqu'à 100 % » n'a de sens que pour une pièce dont on connaît déjà le sol.
@@ -149,12 +158,39 @@ final class ARController: NSObject, ObservableObject, ARSessionDelegate {
         // La partie
         layer.clear(); lastGame = nil; recordSaved = false; gameT = 0
         if mode != .free {
-            game = GameSession(duration: mode.duration); gameOn = true; mult = 1; score = 0; comboFrac = 0; coinsWon = 0; bossProgress = nil
+            game = GameSession(duration: mode.duration, discover: mode == .discover, refTime: room.flatMap { $0.bestTime ?? $0.refTime }); discovering = mode == .discover; gameOn = true; help = nil; pointer = nil; mult = 1; score = 0; comboFrac = 0; coinsWon = 0; bossProgress = nil
             sfx.start(); sfx.play("go"); say("ASPIRE !", 1.5)
         } else { game = nil; gameOn = false }
     }
     private func say(_ t: String, _ secs: Double = 1.6) { flash = t; flashId += 1; flashUntil = CACurrentMediaTime() + secs }
     /// Fait avancer la partie d'une image.
+    /// Phrase d'aide et flèche vers l'objet à aller chercher.
+    private func aim(_ g: GameSession) {
+        let here = run.nozzle.map { $0.at.inRoom(origin: origin, yaw: yaw) }
+        let target = g.boss ?? g.items.first { $0.kind == .monster } ?? g.items.first { $0.kind == .giant }
+            ?? g.items.filter { $0.kind == .coin }.min { a, b in here.map { hypot(a.x - $0.x, a.z - $0.z) < hypot(b.x - $0.x, b.z - $0.z) } ?? false }
+        var text: String
+        if run.isTooFast { text = "Ralentis : trop vite, ça ne compte pas" }
+        else if let t = target {
+            switch t.kind {
+            case .boss: text = "Rends tout le grand cercle rouge vert !"
+            case .monster: text = "Monstre ! Rends son cercle vert pour l'aspirer"
+            case .giant: text = "Pièce géante : aspire sous elle jusqu'au vert"
+            case .coin: text = "Aspire sous une pièce d'or : elle est gagnée quand le sol devient vert"
+            }
+            if t.progress > 0.05, t.kind != .coin { text += " · \(Int(t.progress * 100)) %" }
+        } else { text = g.discover ? "Aspire toute la pièce, puis touche « Pièce finie »" : "Continue à faire du vert" }
+        set(\.help, text)
+        // Flèche si l'objet est hors de l'écran (ou derrière le téléphone)
+        guard let t = target else { set(\.pointer, nil); return }
+        let w = trailNode.convertPosition(SCNVector3(t.x, 0, t.z), to: nil), p = view.projectPoint(w), size = view.bounds.size
+        let behind = p.z > 1, cx = Double(size.width) / 2, cy = Double(size.height) / 2
+        var vx = Double(p.x) - cx, vy = Double(p.y) - cy
+        if behind { vx = -vx; vy = -vy }
+        let inside = !behind && abs(vx) < cx * 0.85 && abs(vy) < cy * 0.8
+        set(\.pointerGold, t.kind == .coin || t.kind == .giant)
+        set(\.pointer, inside ? nil : (atan2(vx, -vy) * 12).rounded() / 12)
+    }
     private func stepGame(_ now: Double) {
         guard var g = game, stage == .run else { return }
         let dt = gameT == 0 ? 0 : min(0.25, now - gameT); gameT = now
@@ -174,6 +210,7 @@ final class ARController: NSObject, ObservableObject, ARSessionDelegate {
             case .bossFail: sfx.play("lose"); say("LE BOSS\nS'EST ÉCHAPPÉ", 2.5)
             case .multUp(let m): sfx.play("up"); say(m == GameSession.maxMult ? "x8 MAXIMUM !" : "x\(m)", 1)
             case .comboLost: sfx.play("lost"); say("COMBO PERDU", 1.2)
+            case .timeBonus(let p, let s): sfx.play("win"); say("PLUS RAPIDE !\n-\(Int(s.rounded())) s : +\(p)", 3)
             case .end: break
             }
         }
@@ -182,6 +219,7 @@ final class ARController: NSObject, ObservableObject, ARSessionDelegate {
         if frameNo % 3 == 0 { set(\.comboFrac, g.mult == GameSession.maxMult ? 1 : (g.combo / GameSession.comboStep * 20).rounded() / 20) }
         set(\.bossProgress, g.boss.map { ($0.progress * 20).rounded() / 20 })
         if flash != nil, CACurrentMediaTime() > flashUntil { flash = nil }
+        if frameNo % 3 == 0 { aim(g) }
         if g.over { endGame() }
     }
     /// Fin de partie (temps écoulé, pièce finie, ou bouton Terminer).
@@ -190,7 +228,16 @@ final class ARController: NSObject, ObservableObject, ARSessionDelegate {
         lastGame = GameRecord(who: player, room: room?.id ?? "", score: g.score, coins: g.coins, date: Date().timeIntervalSince1970, duration: g.elapsed, boss: g.bossWon)
         let list = room.map { scores.top($0.id) } ?? []
         lastBest = list.first; lastRank = 1 + list.filter { $0.score > g.score }.count
-        game = nil; gameOn = false; layer.clear(); flash = nil
+        // Temps de la pièce entière : référence à la découverte, record ensuite
+        newRef = nil; newBest = nil; timeNote = nil
+        let mmss = { (t: Double) in String(format: "%d:%02d", Int(t) / 60, Int(t) % 60) }
+        if g.discover { newRef = g.elapsed; timeNote = "Temps de référence : \(mmss(g.elapsed)). La prochaine fois, finis la pièce plus vite pour gagner un bonus." }
+        else if g.duration == nil, (summary?.percent ?? 0) >= 100 {
+            let best = room?.bestTime ?? room?.refTime
+            if best.map({ g.elapsed < $0 }) ?? true { newBest = g.elapsed; timeNote = "Nouveau record de la pièce : \(mmss(g.elapsed))" + (best.map { " (avant \(mmss($0)))" } ?? "") }
+            else if let b = best { timeNote = "Pièce finie en \(mmss(g.elapsed)). Record à battre : \(mmss(b))." }
+        }
+        game = nil; gameOn = false; discovering = false; help = nil; pointer = nil; layer.clear(); flash = nil
         finish(back: false)
     }
     private func saveRecord(_ roomId: String) {
@@ -223,6 +270,9 @@ final class ARController: NSObject, ObservableObject, ARSessionDelegate {
         var p = room ?? RoomPlan(name: name ?? "Pièce", created: Date().timeIntervalSince1970, startDir: newRoomDir)
         if let n = name { p.name = n }
         p.merge(run.trail, day: today)
+        if let r = newRef, p.refTime == nil { p.refTime = r }
+        if let b = newBest { p.bestTime = b; if p.refTime == nil { p.refTime = b } }
+        newRef = nil; newBest = nil
         do { try store.save(p, map: pendingMap); room = p; rooms = store.list(); saveRecord(p.id); saveNote = "\(p.name) est enregistré. Choisis-le la prochaine fois pour continuer son plan." }
         catch { saveNote = "Je n'ai pas pu enregistrer la pièce : \(error.localizedDescription)" }
     }
@@ -346,7 +396,11 @@ final class ARController: NSObject, ObservableObject, ARSessionDelegate {
         let known = planes.filter { $0.classification == .floor }
         guard let best = (known.isEmpty ? planes : known).min(by: { height($0) < height($1) }) else { return }
         // Une fois l'essai lancé, on ne change de plan que si l'ancien a disparu
-        if run.running, let id = floorID, let p = planes.first(where: { $0.identifier == id }) { floorY = Double(height(p)); return }
+        if run.running, let id = floorID, let p = planes.first(where: { $0.identifier == id }) {
+            // Un sol nettement plus bas et assez grand est apparu (l'ancien était un tapis, un meuble…) : on le prend
+            if best.identifier != id, height(best) < height(p) - 0.04, best.planeExtent.width * best.planeExtent.height > 1 { floorID = best.identifier; floorY = Double(height(best)); return }
+            floorY = Double(height(p)); return
+        }
         floorID = best.identifier; floorY = Double(height(best))
     }
     func session(_ s: ARSession, didFailWithError e: Error) { halt(); error = "La réalité augmentée s'est arrêtée : \(e.localizedDescription)"; stage = .intro }
@@ -443,6 +497,7 @@ final class ARController: NSObject, ObservableObject, ARSessionDelegate {
         rooms = [kitchen, salon]
         if name == "intro" { return }
         if name == "setup" { prepare(salon); return }
+        if name == "tuto" { prepare(nil); showTuto = true; return }
         func pose(_ t: Double) -> Pose { let k = floor(t / 1.5), q = t / 1.5 - k, z = (Int(k) % 2 == 0 ? q : 1 - q) * 1.6; return Pose(right: V3(1, 0, 0), up: V3(0, 0, -1), back: V3(0, 1, 0), p: V3(0.22 * k, 1, -z)) }
         let im = SmallImage(w: 160, h: 120, px: (0..<(160 * 120 * 3)).map { n in let p = n / 3, x = p % 160, y = p / 160; return abs(x - 80) < 16 && abs(y - 60) < 6 ? 40 : UInt8(170 + (x * 7 + y * 13) % 20) })
         room = name == "save" ? nil : salon; roomDays = room?.dense() ?? []
@@ -457,14 +512,19 @@ final class ARController: NSObject, ObservableObject, ARSessionDelegate {
         case "run": stage = .run
         case "game":
             gameOn = true; mult = 3; score = 8_420; comboFrac = 0.6; coinsWon = 27; bossProgress = 0.45; flash = "MONSTRE ASPIRÉ\n+600"; clock = "0:24"; tooFast = false
+            help = "Rends tout le grand cercle rouge vert ! · 45 %"; pointer = 1.2; pointerGold = false
             status = "\(summary?.percent ?? 0) % fait · " + m2(run.trail.area); stage = .run
+        case "discover":
+            gameOn = true; discovering = true; mult = 2; score = 1_260; comboFrac = 0.3; coinsWon = 9; clock = "3:12"; tooFast = false
+            help = "Aspire sous une pièce d'or : elle est gagnée quand le sol devient vert"; pointer = -2.4; pointerGold = true
+            status = m2(run.trail.area); stage = .run
         case "report", "save", "gameover":
             var extra: [(String, String)] = [("Pièce", room?.name ?? "nouvelle")]
             if let sm = summary, room != nil { extra.append(("Fait aujourd'hui", "\(sm.percent) % du sol connu")); extra.append(("À repasser (pas assez aspiré)", m2(RoomPlan.Summary.area(sm.once)))) }
             report = run.report(back: true, origin: V3(0, 0, 0)).adding(extra); bigMap = plan(700, scale: true)
             mapReady = true
             if room != nil { saveNote = "Salon est enregistré. Choisis-le la prochaine fois pour continuer son plan." }
-            if name == "gameover" { lastGame = GameRecord(who: "ANT", room: "demo", score: 12_480, coins: 63, date: Date().timeIntervalSince1970, duration: 300, boss: true); lastRank = 1 }
+            if name == "gameover" { lastGame = GameRecord(who: "ANT", room: "demo", score: 12_480, coins: 63, date: Date().timeIntervalSince1970, duration: 300, boss: true); lastRank = 1; timeNote = "Nouveau record de la pièce : 4:41 (avant 6:05)" }
             stage = .report
         default: break
         }

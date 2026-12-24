@@ -1,0 +1,13 @@
+partdown 2
+part "Wing nut" {
+  material "304 stainless"
+  color "#b8bcc2"
+  bought
+  designation "DIN 315 M5 wing nut"
+  sketch hub_plan on xy { outline = circle(d: 10) }
+  hub = extrude(hub_plan, 7, draft: 5 deg)
+  sketch wing_plan on xz { outline = polygon([[-4, 0], [4, 0], [12, 6], [12, 11], [9, 12], [5, 7], [-5, 7], [-9, 12], [-12, 11], [-12, 6]], corner: 1) }
+  wings = extrude(wing_plan, 2.5, both: true)
+  bore = hole(hub.start, at: [0, 0], d: 5)
+  frame seat = place(origin: [0, 0, 0], z: [0, 0, -1], x: [1, 0, 0])
+}
