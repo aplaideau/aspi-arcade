@@ -123,7 +123,7 @@ final class ARController: NSObject, ObservableObject, ARSessionDelegate {
     func prepare(_ room: RoomPlan?) {
         pendingRoom = room; error = nil
         // Pièce nouvelle : on la découvre d'abord en entier, sans chrono. Pièce connue : jusqu'à 100 % par défaut.
-        if canPlayFull { if mode == .discover { mode = .full } } else if mode != .free { mode = .discover }
+        if mode != .free { mode = canPlayFull ? .full : .discover }
         stage = .setup
     }
     /// « Jusqu'à 100 % » n'a de sens que pour une pièce dont on connaît déjà le sol.

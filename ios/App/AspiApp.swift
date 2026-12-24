@@ -150,7 +150,7 @@ struct ReportView: View {
                 Text(ar.lastGame != nil ? "Fin de partie" : "Bilan").font(.pixel(21)).foregroundStyle(Color.gold)
                 if let g = ar.lastGame { GameOverView(record: g, best: ar.lastBest, rank: ar.lastRank, note: ar.timeNote) }
                 if let m = ar.bigMap { Image(uiImage: m).resizable().interpolation(.none).aspectRatio(1, contentMode: .fit).clipShape(RoundedRectangle(cornerRadius: 12)).accessibilityLabel("Plan de la zone aspirée") }
-                Text("Vert : assez aspiré aujourd'hui. Jaune : passé trop vite ou pas assez longtemps, à repasser. Gris : fait ces 7 derniers jours. Rouge : oublié ou à refaire. Point rouge : départ, point jaune : arrivée.").font(.text).foregroundStyle(Color.dim)
+                Text("Vert : assez aspiré aujourd'hui. Jaune : pas assez de passages ou passé trop vite, à repasser. Gris : fait ces 7 derniers jours. Rouge : oublié ou à refaire. Point rouge : départ, point jaune : arrivée.").font(.text).foregroundStyle(Color.dim)
                 if ar.room == nil && ar.stage == .report {
                     VStack(alignment: .leading, spacing: 12) {
                         Text("Enregistrer cette pièce").font(.pixel(13)).foregroundStyle(Color.mint)

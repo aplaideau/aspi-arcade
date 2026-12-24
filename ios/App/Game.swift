@@ -216,11 +216,6 @@ struct GameHUD: View {
                     .padding(14).background(RoundedRectangle(cornerRadius: 12).fill(Color.base.opacity(0.75))).id(ar.flashId).transition(.scale.combined(with: .opacity))
             }
             Spacer()
-            if let a = ar.pointer {
-                Image(systemName: "arrowtriangle.up.fill").font(.system(size: 44)).foregroundStyle(ar.pointerGold ? Color.gold : Color.hot)
-                    .shadow(color: .black, radius: 0, x: 2, y: 2).rotationEffect(.radians(a))
-                    .offset(x: sin(a) * 120, y: -cos(a) * 120).accessibilityLabel("Par là")
-            }
             if let h = ar.help {
                 Text(h).font(.strong).multilineTextAlignment(.center).padding(.horizontal, 12).padding(.vertical, 8)
                     .frame(maxWidth: .infinity).background(RoundedRectangle(cornerRadius: 10).fill(Color.base.opacity(0.8)))
@@ -233,7 +228,16 @@ struct GameHUD: View {
                 Spacer()
                 VStack(alignment: .trailing, spacing: 2) { Text("\(ar.coinsWon)").font(.pixel(18)).foregroundStyle(Color.gold); Text("PIÈCES").font(.pixel(10)) }
             }.padding(12).background(RoundedRectangle(cornerRadius: 12).fill(Color.base.opacity(0.75)))
-        }.animation(.spring(duration: 0.25), value: ar.flashId)
+        }
+        // Flèche vers l'objet hors de l'écran, autour du centre
+        .overlay {
+            if let a = ar.pointer {
+                Image(systemName: "arrowtriangle.up.fill").font(.system(size: 44)).foregroundStyle(ar.pointerGold ? Color.gold : Color.hot)
+                    .shadow(color: .black, radius: 0, x: 2, y: 2).rotationEffect(.radians(a))
+                    .offset(x: sin(a) * 110, y: -cos(a) * 110).accessibilityLabel("Par là")
+            }
+        }
+        .animation(.spring(duration: 0.25), value: ar.flashId)
     }
 }
 
