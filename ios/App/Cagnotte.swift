@@ -135,28 +135,40 @@ struct AccessoriesView: View {
             HStack { Text("Accessoires").font(.pixel(21)).foregroundStyle(Color.gold); Spacer(); Button("OK") { dismiss() }.font(.strong).frame(minHeight: 44) }
             ScrollView { VStack(alignment: .leading, spacing: 14) {
                 Text("Un support tient le téléphone sur l'aspirateur : les mains restent libres et le suivi du sol est bien plus précis.").font(.text).foregroundStyle(Color.dim)
-                let items = (catalog ?? Self.builtIn).items
-                ForEach(Array(Dictionary(grouping: items, by: { $0.group ?? "" }).keys.sorted { a, b in (items.firstIndex { $0.group == a } ?? 0) < (items.firstIndex { $0.group == b } ?? 0) }), id: \.self) { g in
+                ForEach(groups, id: \.self) { g in
                     if !g.isEmpty { Text(g).font(.pixel(13)).foregroundStyle(Color.mint) }
-                    ForEach(items.filter { ($0.group ?? "") == g }) { it in
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(it.name).font(.strong)
-                            Text(it.about).font(.text).foregroundStyle(Color.dim)
-                            HStack {
-                                if let p = it.price { Text(p).font(.strong).foregroundStyle(Color.gold) }
-                                if let c = it.code { Text("Code \(c)").font(.text).padding(.horizontal, 8).padding(.vertical, 4).background(Capsule().fill(Color.base)) }
-                                Spacer()
-                                Button("Voir") { if let u = URL(string: it.url), u.scheme == "https" { openURL(u) } }.font(.strong).padding(.horizontal, 16).frame(minHeight: 44)
-                                    .foregroundStyle(Color.base).background(RoundedRectangle(cornerRadius: 10).fill(Color.mint))
-                            }
-                        }.padding(14).frame(maxWidth: .infinity, alignment: .leading).background(RoundedRectangle(cornerRadius: 12).fill(Color.panel))
-                    }
+                    ForEach(items(in: g)) { it in ItemCard(item: it) { open(it) } }
                 }
                 Text((catalog ?? Self.builtIn).note ?? "").font(.text).foregroundStyle(Color.dim)
                 if failed { Text("Liste hors ligne : elle sera mise à jour à la prochaine connexion.").font(.text).foregroundStyle(Color.dim) }
             } }
         }.foregroundStyle(Color.ink).padding(22).background(Color.base.ignoresSafeArea()).preferredColorScheme(.dark)
         .task { await load() }
+    }
+    private var all: [Item] { (catalog ?? Self.builtIn).items }
+    /// Groupes dans l'ordre où ils apparaissent dans le catalogue.
+    private var groups: [String] {
+        var out: [String] = []
+        for it in all { let g = it.group ?? ""; if !out.contains(g) { out.append(g) } }
+        return out
+    }
+    private func items(in g: String) -> [Item] { all.filter { ($0.group ?? "") == g } }
+    private func open(_ it: Item) { if let u = URL(string: it.url), u.scheme == "https" { openURL(u) } }
+    private struct ItemCard: View {
+        let item: Item, action: () -> Void
+        var body: some View {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(item.name).font(.strong)
+                Text(item.about).font(.text).foregroundStyle(Color.dim)
+                HStack {
+                    if let p = item.price { Text(p).font(.strong).foregroundStyle(Color.gold) }
+                    if let c = item.code { Text("Code \(c)").font(.text).padding(.horizontal, 8).padding(.vertical, 4).background(Capsule().fill(Color.base)) }
+                    Spacer()
+                    Button("Voir", action: action).font(.strong).padding(.horizontal, 16).frame(minHeight: 44)
+                        .foregroundStyle(Color.base).background(RoundedRectangle(cornerRadius: 10).fill(Color.mint))
+                }
+            }.padding(14).frame(maxWidth: .infinity, alignment: .leading).background(RoundedRectangle(cornerRadius: 12).fill(Color.panel))
+        }
     }
     private func load() async {
         var s = server.trimmingCharacters(in: .whitespacesAndNewlines); while s.hasSuffix("/") { s.removeLast() }
