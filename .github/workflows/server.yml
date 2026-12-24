@@ -19,4 +19,4 @@ jobs:
       - name: Tests du serveur
         run: cd server && node --test test.js
       - name: Image Docker (vérification)
-        run: docker build -t aspi-arcade-server:test server && docker run -d --name t -p 8090:8090 aspi-arcade-server:test && sleep 3 && curl -fsS http://127.0.0.1:8090/v1/health
+        run: docker build -t aspi-arcade-server:test server && docker run -d --name aspi-test -p 8090:8090 aspi-arcade-server:test && sleep 3 && curl -fsS http://127.0.0.1:8090/v1/health
