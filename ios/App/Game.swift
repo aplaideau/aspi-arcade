@@ -148,7 +148,18 @@ final class GameLayer {
 final class ScoreStore {
     private let file = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("scores.json")
     private(set) var all: [GameRecord] = []
-    init() { all = (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode([GameRecord].self, from: $0) } ?? [] }
+    init() {
+        all = (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode([GameRecord].self, from: $0) } ?? []
+        // Anciens scores sans identifiant : on leur en donne un, pour pouvoir les partager
+        if all.contains(where: { $0.id == nil }) { all = all.map { var r = $0; if r.id == nil { r.id = UUID().uuidString }; return r }; write() }
+    }
+    private func write() { if let d = try? JSONEncoder().encode(all) { try? d.write(to: file, options: .atomic) } }
+    /// Ajoute les scores des autres téléphones de la maison. Vrai s'il y en avait de nouveaux.
+    func merge(_ list: [GameRecord]) -> Bool {
+        let have = Set(all.compactMap(\.id)), new = list.filter { $0.id != nil && !have.contains($0.id!) }
+        guard !new.isEmpty else { return false }
+        all += new; write(); return true
+    }
     func top(_ room: String, _ n: Int = 10) -> [GameRecord] { Array(all.filter { $0.room == room }.sorted { $0.score > $1.score }.prefix(n)) }
     func add(_ r: GameRecord) { all.append(r); if let d = try? JSONEncoder().encode(all) { try? d.write(to: file, options: .atomic) } }
     func deleteRoom(_ room: String) { all.removeAll { $0.room == room }; if let d = try? JSONEncoder().encode(all) { try? d.write(to: file, options: .atomic) } }
@@ -237,7 +248,7 @@ struct GameHUD: View {
                     .offset(x: sin(a) * 110, y: -cos(a) * 110).accessibilityLabel("Par là")
             }
         }
-        .animation(.spring(duration: 0.25), value: ar.flashId)
+        .animation(.spring(response: 0.25, dampingFraction: 0.8), value: ar.flashId)
     }
 }
 

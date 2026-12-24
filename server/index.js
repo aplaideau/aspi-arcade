@@ -169,7 +169,7 @@ async function handle(req, res) {
     if (!safeId(rid)) return fail(res, 400, 'Pièce invalide');
     const dir = roomDir(a.houseId, rid), metaF = path.join(dir, 'meta.json'), planF = path.join(dir, 'plan.json'), mapF = path.join(dir, 'carte.arworldmap');
     const meta = readJSON(metaF, null);
-    if (m === 'GET' && part === 'plan') return meta ? send(res, 200, readJSON(planF, {})) : fail(res, 404, 'Pièce inconnue');
+    if (m === 'GET' && part === 'plan') return meta ? send(res, 200, { plan: readJSON(planF, {}), planRev: meta.planRev, mapHash: meta.mapHash || null }) : fail(res, 404, 'Pièce inconnue');
     if (m === 'GET' && part === 'map') {
       if (!meta || !fs.existsSync(mapF)) return fail(res, 404, 'Pas de carte');
       return send(res, 200, fs.readFileSync(mapF), 'application/octet-stream');
@@ -182,8 +182,9 @@ async function handle(req, res) {
       b.name = cleanName(b.name) || 'Pièce';
       const merged = mergePlans(readJSON(planF, null), b);
       writeJSON(planF, merged);
-      writeJSON(metaF, { ...(meta || {}), updated: Date.now(), planRev: ((meta && meta.planRev) || 0) + 1, by: who });
-      return send(res, 200, merged);
+      const nm = { ...(meta || {}), updated: Date.now(), planRev: ((meta && meta.planRev) || 0) + 1, by: who };
+      writeJSON(metaF, nm);
+      return send(res, 200, { plan: merged, planRev: nm.planRev, mapHash: nm.mapHash || null });
     }
     // Envoyer la carte (la dernière envoyée remplace la précédente)
     if (m === 'PUT' && part === 'map') {

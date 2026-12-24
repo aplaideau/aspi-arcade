@@ -49,8 +49,10 @@ test('maison : créer, rejoindre, partager une pièce, des scores, puis tout sup
   assert.strictEqual(list.body.rooms.length, 1); assert.strictEqual(list.body.rooms[0].mapHash, up.body.mapHash); assert.strictEqual(list.body.rooms[0].by, 'ANT');
   const got = await call('GET', `/v1/rooms/${rid}/map`, keyB); assert.ok(got.body.equals(map));
   const merged = await call('PUT', `/v1/rooms/${rid}/plan`, keyB, plan(rid, [6, 7], [21, 21], { bestTime: 350 }));
-  assert.deepStrictEqual(merged.body.cells, [5, 6, 7]); assert.deepStrictEqual(merged.body.days, [20, 21, 21]);
-  assert.strictEqual(merged.body.refTime, 400); assert.strictEqual(merged.body.bestTime, 350);
+  assert.strictEqual(merged.body.planRev, 2); assert.strictEqual(merged.body.mapHash, up.body.mapHash);
+  assert.deepStrictEqual(merged.body.plan.cells, [5, 6, 7]); assert.deepStrictEqual(merged.body.plan.days, [20, 21, 21]);
+  assert.strictEqual(merged.body.plan.refTime, 400); assert.strictEqual(merged.body.plan.bestTime, 350);
+  const again = await call('GET', `/v1/rooms/${rid}/plan`, keyA); assert.strictEqual(again.body.planRev, 2); assert.deepStrictEqual(again.body.plan.cells, [5, 6, 7]);
 
   // Scores : sans doublon
   const s = { id: 'S1234567-aaaa', who: 'ant', room: rid, score: 1200, coins: 12, date: 1, duration: 300, boss: true };

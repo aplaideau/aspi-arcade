@@ -267,4 +267,17 @@ final class GameTests: XCTestCase {
         let ev = g.frame(dt: 1, trail: Trail(), days: [], today: 10, nozzle: here, tooFast: false, paused: false, percent: 100)
         XCTAssertTrue(g.over); XCTAssertTrue(ev.contains { if case .timeBonus = $0 { return true }; return false }); XCTAssertEqual(g.bonus, 59 * GameSession.bonusPerSecond)
     }
+
+    /// Deux téléphones ont joué dans la même pièce : les plans s'additionnent, case par case.
+    func testMergePlans() {
+        var t1 = Trail(), t2 = Trail()
+        for _ in 0..<2 { t1.paint(from: V3(0, 0, 0), to: V3(0, 0, 1), dx: 1, dz: 0, width: 0.25); t2.paint(from: V3(1, 0, 0), to: V3(1, 0, 1), dx: 1, dz: 0, width: 0.25) }
+        var a = RoomPlan(id: "R", name: "Salon", created: 10, startDir: 0.3); a.merge(t1, day: 100); a.refTime = 300; a.bestTime = 280; a.updated = 1
+        var b = RoomPlan(id: "R", name: "Séjour", created: 20, startDir: 1.0); b.merge(t2, day: 101); b.refTime = 200; b.bestTime = 250; b.updated = 2
+        let m = a.merged(with: b), n = b.merged(with: a)
+        XCTAssertEqual(m.cells.count, a.cells.count + b.cells.count); XCTAssertEqual(m.cells, n.cells); XCTAssertEqual(m.days, n.days)
+        XCTAssertEqual(m.name, "Séjour"); XCTAssertEqual(m.created, 10); XCTAssertEqual(m.startDir, 0.3)
+        XCTAssertEqual(m.refTime, 300); XCTAssertEqual(m.bestTime, 250)
+        XCTAssertEqual(Set(m.days), [100, 101])
+    }
 }

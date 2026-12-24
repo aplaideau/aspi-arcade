@@ -1,5 +1,5 @@
 name: AspiArcade
-options: { bundleIdPrefix: be.aplaideau, deploymentTarget: { iOS: "17.0" } }
+options: { bundleIdPrefix: be.aplaideau, deploymentTarget: { iOS: "16.0" } }
 packages: { AspiCore: { path: Core } }
 targets:
   AspiArcade:
@@ -10,7 +10,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: be.aplaideau.aspiarcade
-        MARKETING_VERSION: "0.6.1"
+        MARKETING_VERSION: "0.7"
         CURRENT_PROJECT_VERSION: "1"
         TARGETED_DEVICE_FAMILY: "1"
         SWIFT_VERSION: "5.0"
@@ -30,3 +30,5 @@ targets:
         UIUserInterfaceStyle: Dark
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         UIRequiredDeviceCapabilities: [arkit]
+        # Adresse du serveur de partage proposée par défaut (modifiable dans l'écran Maison)
+        AspiServer: ""

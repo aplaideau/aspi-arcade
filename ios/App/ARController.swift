@@ -68,7 +68,11 @@ final class ARController: NSObject, ObservableObject, ARSessionDelegate {
     @Published private(set) var lastBest: GameRecord?
     @Published private(set) var lastRank = 0
     private var game: GameSession?, gameT = 0.0, flashUntil = 0.0, recordSaved = false
-    private let sfx = Sfx(), layer = GameLayer(), scores = ScoreStore()
+    private let sfx = Sfx(), layer = GameLayer()
+    let scores = ScoreStore()
+    /// Partage avec les autres téléphones de la maison.
+    weak var sync: HouseSync?
+    private func pushSync() { Task { @MainActor [weak self] in await self?.sync?.run() } }
     let view = ARSCNView()
 
     private let small = (w: 160, h: 120)
@@ -78,7 +82,7 @@ final class ARController: NSObject, ObservableObject, ARSessionDelegate {
     private var piece: ARAnchor?, origin = V3(0, 0, 0), yaw = 0.0, relocStart = 0.0
     private var roomDays: [Int32] = [], today = RoomPlan.day(Date()), grid: [UInt8] = [], summary: RoomPlan.Summary?, box: (Int, Int, Int, Int)?
     private var pendingMap: ARWorldMap?, newRoomDir = 0.0
-    private let store = RoomStore()
+    let store = RoomStore()
     private var nozzleMemory: NozzleMemory? = UserDefaults.standard.data(forKey: "embout").flatMap { try? JSONDecoder().decode(NozzleMemory.self, from: $0) }
     private var firstTap: Pt?, tapNode: SCNNode?, frameNo = 0, scanStart = 0.0, floorSince: Double?, painted = -1
     private let trailNode = SCNNode(), dots = SCNNode(), bar = SCNNode(), cross = SCNNode()
@@ -118,7 +122,9 @@ final class ARController: NSObject, ObservableObject, ARSessionDelegate {
         } }
     }
     func realignByHand() { begin(room, manualRealign: true) }
-    func delete(_ p: RoomPlan) { store.delete(p); scores.deleteRoom(p.id); rooms = store.list() }
+    func delete(_ p: RoomPlan) { store.delete(p); scores.deleteRoom(p.id); rooms = store.list(); let s = sync, id = p.id; Task { @MainActor in s?.deleted(id) } }
+    /// Des pièces ou des scores sont arrivés d'un autre téléphone.
+    func reloadShared() { rooms = store.list() }
     /// Écran de préparation de la partie, avant la caméra.
     func prepare(_ room: RoomPlan?) {
         pendingRoom = room; error = nil
@@ -269,11 +275,12 @@ final class ARController: NSObject, ObservableObject, ARSessionDelegate {
     func saveRoom(name: String?) {
         var p = room ?? RoomPlan(name: name ?? "Pièce", created: Date().timeIntervalSince1970, startDir: newRoomDir)
         if let n = name { p.name = n }
+        p.updated = Date().timeIntervalSince1970
         p.merge(run.trail, day: today)
         if let r = newRef, p.refTime == nil { p.refTime = r }
         if let b = newBest { p.bestTime = b; if p.refTime == nil { p.refTime = b } }
         newRef = nil; newBest = nil
-        do { try store.save(p, map: pendingMap); room = p; rooms = store.list(); saveRecord(p.id); saveNote = "\(p.name) est enregistré. Choisis-le la prochaine fois pour continuer son plan." }
+        do { try store.save(p, map: pendingMap); room = p; rooms = store.list(); saveRecord(p.id); pushSync(); saveNote = "\(p.name) est enregistré. Choisis-le la prochaine fois pour continuer son plan." }
         catch { saveNote = "Je n'ai pas pu enregistrer la pièce : \(error.localizedDescription)" }
     }
     private func m2(_ v: Double) -> String { String(format: "%.1f m²", v).replacingOccurrences(of: ".", with: ",") }

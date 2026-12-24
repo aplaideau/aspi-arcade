@@ -173,8 +173,10 @@ public struct GameSession {
 
 /// Une partie terminée, pour le classement.
 public struct GameRecord: Codable, Equatable {
+    /// Identifiant unique, pour partager les scores entre téléphones sans doublon.
+    public var id: String?
     public var who: String, room: String, score: Int, coins: Int, date: Double, duration: Double, boss: Bool
-    public init(who: String, room: String, score: Int, coins: Int, date: Double, duration: Double, boss: Bool) {
-        self.who = who; self.room = room; self.score = score; self.coins = coins; self.date = date; self.duration = duration; self.boss = boss
+    public init(id: String? = UUID().uuidString, who: String, room: String, score: Int, coins: Int, date: Double, duration: Double, boss: Bool) {
+        self.id = id; self.who = who; self.room = room; self.score = score; self.coins = coins; self.date = date; self.duration = duration; self.boss = boss
     }
 }

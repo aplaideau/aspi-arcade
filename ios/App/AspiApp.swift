@@ -2,28 +2,45 @@ import AspiCore
 import SwiftUI
 
 @main struct AspiApp: App {
-    @StateObject private var ar = ARController()
+    @StateObject private var ar: ARController
+    @StateObject private var sync: HouseSync
+    @Environment(\.scenePhase) private var phase
+    init() { let a = ARController(); _ar = StateObject(wrappedValue: a); _sync = StateObject(wrappedValue: HouseSync(store: a.store, scores: a.scores)) }
     var body: some Scene {
         WindowGroup {
             ZStack {
                 Color.base.ignoresSafeArea()
                 switch ar.stage {
-                case .intro: IntroView(ar: ar)
+                case .intro: IntroView(ar: ar, sync: sync)
                 case .setup: SetupView(ar: ar)
                 case .report: ReportView(ar: ar)
                 default: RunView(ar: ar)
                 }
-            }.preferredColorScheme(.dark).statusBarHidden().onAppear { ar.demoIfAsked() }
+            }.preferredColorScheme(.dark).statusBarHidden()
+            .onAppear {
+                ar.sync = sync; sync.changed = { [weak ar] in ar?.reloadShared() }
+                ar.demoIfAsked(); Task { await sync.run() }
+            }
+            .onChange(of: phase) { p in if p == .active { Task { await sync.run() } } }
+            .onChange(of: ar.stage) { s in if s == .intro { Task { await sync.run() } } }
         }
     }
 }
 
 struct IntroView: View {
     @ObservedObject var ar: ARController
+    @ObservedObject var sync: HouseSync
+    @State private var showHouse = false
     @State private var toDelete: RoomPlan?
     @State private var settings = false
     @State private var showScores = false
     private let steps = ["Tiens le téléphone contre le manche, écran vers toi, caméra vers le sol.", "Cadre l'embout en entier à l'écran. Ta main et le tube ne doivent pas le cacher.", "Allume bien la pièce."]
+    private var syncLine: String {
+        if sync.busy { return "Synchronisation…" }
+        if let p = sync.problem { return p }
+        guard let d = sync.lastSync else { return "Pas encore synchronisé" }
+        return "Synchronisé " + d.formatted(.relative(presentation: .named).locale(Locale(identifier: "fr_BE")))
+    }
     private func last(_ p: RoomPlan) -> String {
         guard let d = p.lastDay else { return "jamais aspirée" }
         let n = Int(RoomPlan.day(Date()) - d)
@@ -36,7 +53,8 @@ struct IntroView: View {
                     VStack(spacing: 10) { Text("ASPI").foregroundStyle(Color.gold); Text("ARCADE").foregroundStyle(Color.hot) }
                         .font(.pixel(44)).minimumScaleFactor(0.6).lineLimit(1).frame(maxWidth: .infinity).padding(.vertical, 20)
                     if !ar.rooms.isEmpty {
-                        Text("Tes pièces").font(.pixel(15)).foregroundStyle(Color.mint)
+                        Text(sync.house.map { "Pièces de \($0.name)" } ?? "Tes pièces").font(.pixel(15)).foregroundStyle(Color.mint)
+                        if sync.joined { Text(syncLine).font(.text).foregroundStyle(Color.dim) }
                         ForEach(ar.rooms) { p in RoomRow(room: p, detail: "\(last(p)) · \(ar.progress(of: p).percent) % fait aujourd'hui", play: { ar.prepare(p) }, remove: { toDelete = p }) }
                     }
                     Text(ar.rooms.isEmpty ? "Avant de commencer" : "Rappel").font(.pixel(15)).foregroundStyle(Color.mint)
@@ -48,14 +66,16 @@ struct IntroView: View {
             }
             Button("NOUVELLE PIÈCE") { ar.prepare(nil) }.buttonStyle(ArcadeButton(kind: ar.rooms.isEmpty ? .main : .plain))
             HStack(spacing: 30) {
+                Button("Maison") { showHouse = true }.font(.strong).foregroundStyle(Color.mint).frame(minHeight: 44)
                 Button("Scores") { showScores = true }.font(.strong).foregroundStyle(Color.gold).frame(minHeight: 44)
                 Button("Réglages") { settings = true }.font(.strong).foregroundStyle(Color.dim).frame(minHeight: 44)
             }
         }.foregroundStyle(Color.ink).padding(20)
         .sheet(isPresented: $settings) { SettingsView(ar: ar) }
         .sheet(isPresented: $showScores) { ScoresView(ar: ar) }
+        .sheet(isPresented: $showHouse) { HouseView(sync: sync, who: ar.player) }
         .confirmationDialog("Supprimer \(toDelete?.name ?? "") ?", isPresented: Binding(get: { toDelete != nil }, set: { if !$0 { toDelete = nil } }), titleVisibility: .visible) {
-            Button("Supprimer la pièce et son plan", role: .destructive) { if let p = toDelete { ar.delete(p) }; toDelete = nil }
+            Button(sync.joined ? "Supprimer pour toute la maison" : "Supprimer la pièce et son plan", role: .destructive) { if let p = toDelete { ar.delete(p) }; toDelete = nil }
         } message: { Text("Son plan et ses dates de passage seront effacés. Ça ne peut pas être annulé.") }
     }
 }

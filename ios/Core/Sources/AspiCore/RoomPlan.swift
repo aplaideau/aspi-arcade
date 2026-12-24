@@ -13,6 +13,8 @@ public struct RoomPlan: Codable, Identifiable, Equatable {
     public var lastPlayed: Int32?
     /// Temps de la première partie complète (Découverte), puis meilleur temps pour faire toute la pièce (s).
     public var refTime: Double?, bestTime: Double?
+    /// Dernière modification (s depuis 1970), pour savoir quel nom garder quand deux téléphones fusionnent leurs plans.
+    public var updated: Double?
     public private(set) var cells: [Int32] = []
     public private(set) var days: [Int32] = []
 
@@ -43,6 +45,24 @@ public struct RoomPlan: Codable, Identifiable, Equatable {
         cells = []; days = []
         for i in 0..<d.count where d[i] != 0 { cells.append(Int32(i)); days.append(d[i]) }
         sessions += 1; lastPlayed = max(lastPlayed ?? day, day)
+    }
+
+    /// Fusion avec le plan de la même pièce venu d'un autre téléphone : pour chaque case, la date la plus récente.
+    /// Le temps de référence de la toute première découverte reste ; le meilleur temps est le plus court. (Même logique que le serveur.)
+    public func merged(with o: RoomPlan) -> RoomPlan {
+        var d = dense(); let e = o.dense()
+        for i in 0..<d.count where e[i] > d[i] { d[i] = e[i] }
+        var p = (o.updated ?? 0) >= (updated ?? 0) ? o : self
+        p.id = id
+        p.created = min(created, o.created); p.startDir = created <= o.created ? startDir : o.startDir
+        p.sessions = max(sessions, o.sessions)
+        p.lastPlayed = [lastPlayed, o.lastPlayed].compactMap { $0 }.max()
+        p.refTime = refTime ?? o.refTime
+        p.bestTime = [bestTime, o.bestTime].compactMap { $0 }.min()
+        p.updated = [updated, o.updated].compactMap { $0 }.max()
+        p.cells = []; p.days = []
+        for i in 0..<d.count where d[i] != 0 { p.cells.append(Int32(i)); p.days.append(d[i]) }
+        return p
     }
 
     public enum Mark: UInt8 { case none = 0, today, recent, forgotten, once }
