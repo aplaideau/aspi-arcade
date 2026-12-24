@@ -102,8 +102,8 @@ final class CoreTests: XCTestCase {
     func testPasses() {
         var t = Trail(needed: 2); let go = { (tt: inout Trail, time: Double, ok: Bool) in tt.paint(from: V3(0.01, 0, 0.01), to: V3(0.01, 0, 1.0), dx: 1, dz: 0, width: 0.25, time: time, counts: ok) }
         go(&t, 0, true); XCTAssertEqual(t.done, 0); XCTAssertGreaterThan(t.count, 0)
+        go(&t, 0.2, true); XCTAssertEqual(t.done, 0)                             // collé au précédent : même passage
         go(&t, 1, false); XCTAssertEqual(t.done, 0)                              // passer trop vite ne compte pas
-        go(&t, 1.1, true); XCTAssertEqual(t.done, 0)                             // collé au précédent : même passage
         go(&t, 2, true); XCTAssertEqual(t.done, t.count); XCTAssertEqual(t.doneArea, t.area, accuracy: 1e-9)
         // Embout immobile : la zone sous la brosse finit verte
         var s = Trail(needed: 2); for k in 0..<60 { s.paint(from: V3(0.3, 0, 0.3), to: V3(0.3, 0, 0.3), dx: 1, dz: 0, width: 0.25, time: Double(k) / 60) }
