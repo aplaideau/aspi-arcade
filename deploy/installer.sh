@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")"
 mkdir -p data && sudo chown 1000:1000 data
-sudo docker compose pull -q && sudo docker compose up -d
+sudo docker compose up -d --build
 sudo cp aspi-auto-update.service aspi-auto-update.timer /etc/systemd/system/
 sudo sed -i "s#/home/opc/aspi-arcade#$(dirname "$PWD")#" /etc/systemd/system/aspi-auto-update.service
 sudo systemctl daemon-reload && sudo systemctl enable --now aspi-auto-update.timer

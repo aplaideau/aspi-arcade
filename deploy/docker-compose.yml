@@ -1,7 +1,9 @@
 # Aspi Arcade sur la VM : un seul conteneur, à côté de la Corsa (ports et dossiers séparés).
+# L'image est construite sur la VM à partir du dossier server/ du dépôt.
 services:
   aspi:
-    image: ghcr.io/aplaideau/aspi-arcade-server:latest
+    build: ../server
+    image: aspi-arcade-server:local
     container_name: aspi-arcade
     restart: unless-stopped
     volumes:
