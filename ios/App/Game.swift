@@ -254,13 +254,14 @@ struct GameHUD: View {
 
 /// En tête du bilan après une partie.
 struct GameOverView: View {
-    let record: GameRecord, best: GameRecord?, rank: Int, note: String?
+    let record: GameRecord, best: GameRecord?, rank: Int, note: String?, cagnotte: String?
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("SCORE").font(.pixel(13)).foregroundStyle(Color.mint)
             Text(record.score.formatted(.number.locale(Locale(identifier: "fr_BE")))).font(.pixel(38)).foregroundStyle(Color.gold).minimumScaleFactor(0.5).lineLimit(1)
             Text("\(record.coins) pièces · " + (record.boss ? "boss vaincu, score doublé !" : "le boss s'est échappé")).font(.strong)
             if let t = note { Text(t).font(.strong).foregroundStyle(Color.mint) }
+            if let c = cagnotte { Text(c).font(.strong).foregroundStyle(c.hasPrefix("+") ? Color.gold : Color.dim) }
             if rank == 1 { Text("NOUVEAU RECORD !").font(.pixel(16)).foregroundStyle(Color.hot) }
             else if let b = best { Text("Record à battre : \(b.who), \(b.score.formatted(.number.locale(Locale(identifier: "fr_BE"))))").font(.text).foregroundStyle(Color.dim) }
         }.frame(maxWidth: .infinity, alignment: .leading).padding(16).background(RoundedRectangle(cornerRadius: 12).fill(Color.panel))

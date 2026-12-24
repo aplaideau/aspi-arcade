@@ -54,6 +54,21 @@ function mergePlans(a, b) {
   };
 }
 
+// ---------- catalogue d'accessoires par défaut (remplacé par DATA_DIR/catalog.json s'il existe) ----------
+const DEFAULT_CATALOG = {
+  note: 'Liens partenaires : une commission peut être versée sur les achats. Les noms de marques indiquent seulement la compatibilité.',
+  items: [
+    { id: 'balai-dyson', group: 'Aspirateur balai', name: 'Support grand modèle · Dyson', about: 'Pour les Dyson V8, V12, V15, V16 et Gen5. Se fixe sur le corps, sans gêner le réservoir.' },
+    { id: 'balai-rowenta', group: 'Aspirateur balai', name: 'Support grand modèle · Rowenta', about: 'Pour les Rowenta X-Pert et X-Force Flex. Se sangle sur le réservoir.' },
+    { id: 'balai-samsung', group: 'Aspirateur balai', name: 'Support grand modèle · Samsung Jet', about: 'Pour les Samsung Jet et Bespoke Jet.' },
+    { id: 'balai-philips', group: 'Aspirateur balai', name: 'Support grand modèle · Philips', about: 'Pour les Philips SpeedPro, PowerPro et séries 7000/8000.' },
+    { id: 'balai-autres', group: 'Aspirateur balai', name: 'Support grand modèle · Bosch, Shark, Dreame', about: 'Pour les Bosch Unlimited, Shark et Dreame les plus courants.' },
+    { id: 'universel', group: 'Universel', name: 'Support universel', about: 'Sangle réglable et patin souple : pour la plupart des aspirateurs balais, tubes de 28 à 80 mm.' },
+    { id: 'compact', group: 'Universel', name: 'Support compact', about: 'Le petit modèle, léger et discret, pour un tube ou un petit aspirateur.' },
+    { id: 'traineau', group: 'Aspirateur traîneau', name: 'Support pour tube d’aspirateur traîneau', about: 'Se clipse sur le tube (30 à 38 mm), le téléphone regarde la brosse.' },
+  ].map((x) => ({ price: 'Bientôt disponible', url: 'https://github.com/aplaideau/aspi-arcade', code: null, ...x })),
+};
+
 // ---------- limites contre les essais de codes ----------
 const tries = new Map();
 function tooMany(ip) {
@@ -111,6 +126,7 @@ async function handle(req, res) {
   const url = new URL(req.url, 'http://x'), p = url.pathname, m = req.method;
   const ip = (req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
   if (p === '/v1/health') return send(res, 200, { ok: true, app: 'aspi-arcade' });
+  if (m === 'GET' && p === '/v1/catalog') return send(res, 200, readJSON(path.join(DATA, 'catalog.json'), null) || DEFAULT_CATALOG);
 
   // Créer une maison
   if (m === 'POST' && p === '/v1/houses') {
@@ -213,6 +229,37 @@ async function handle(req, res) {
       }
       writeJSON(f, all.slice(-5000));
       return send(res, 200, { scores: all });
+    }
+  }
+  // Cagnotte : opérations des joueurs (gains, demandes de récompense, décisions du parent) ; la révision la plus haute l'emporte
+  if (p === '/v1/ledger') {
+    const f = path.join(houseDir(a.houseId), 'ledger.json'), all = readJSON(f, []);
+    if (m === 'GET') return send(res, 200, { entries: all });
+    if (m === 'POST') {
+      const b = await json(req), at = new Map(all.map((x, i) => [x.id, i]));
+      for (const e of Array.isArray(b.entries) ? b.entries.slice(0, 1000) : []) {
+        if (!e || !safeId(e.id) || !['earn', 'spend'].includes(e.kind) || !['pending', 'ok', 'refused'].includes(e.status) || !Number.isFinite(e.coins)) continue;
+        const clean = { id: e.id, kind: e.kind, who: cleanWho(e.who), coins: Math.max(0, Math.min(100000, Math.round(e.coins))), label: cleanName(e.label, 60),
+          date: Number(e.date) || 0, status: e.status, rev: Math.max(1, e.rev | 0) };
+        for (const k of ['room', 'score', 'percent', 'duration']) if (e[k] != null) clean[k] = k === 'room' ? String(e[k]).slice(0, 64) : Number(e[k]) || 0;
+        if (at.has(e.id)) { const i = at.get(e.id); if (clean.rev > all[i].rev) all[i] = clean; } else { at.set(e.id, all.length); all.push(clean); }
+      }
+      writeJSON(f, all.slice(-20000));
+      return send(res, 200, { entries: all });
+    }
+  }
+  // Réglages du parent (récompenses, validation des parties, empreinte du code parent) : les plus récents l'emportent
+  if (p === '/v1/settings') {
+    const f = path.join(houseDir(a.houseId), 'settings.json'), cur = readJSON(f, null);
+    if (m === 'GET') return send(res, 200, { settings: cur });
+    if (m === 'PUT') {
+      const b = (await json(req)).settings;
+      if (!b || !Array.isArray(b.rewards) || !Number.isFinite(b.updated)) return fail(res, 400, 'Réglages invalides');
+      const clean = { rewards: b.rewards.slice(0, 50).filter((r) => r && safeId(r.id)).map((r) => ({ id: r.id, name: cleanName(r.name, 60) || 'Récompense', cost: Math.max(1, Math.min(100000, r.cost | 0)) })),
+        validateGames: !!b.validateGames, pinSalt: b.pinSalt ? String(b.pinSalt).slice(0, 64) : null, pinHash: b.pinHash ? String(b.pinHash).slice(0, 128) : null, updated: b.updated };
+      const next = !cur || clean.updated > cur.updated ? clean : cur;
+      if (next === clean) writeJSON(f, clean);
+      return send(res, 200, { settings: next });
     }
   }
   return fail(res, 404, 'Inconnu');

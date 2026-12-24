@@ -56,6 +56,8 @@ final class ARController: NSObject, ObservableObject, ARSessionDelegate {
     @Published var pointerGold = true
     @Published private(set) var discovering = false
     @Published var showTuto = false
+    /// Captures d'écran de démonstration : feuille à ouvrir sur l'accueil.
+    @Published var demoSheet: String?
     @Published private(set) var timeNote: String?
     private var newRef: Double?, newBest: Double?
     @Published var score = 0
@@ -70,6 +72,9 @@ final class ARController: NSObject, ObservableObject, ARSessionDelegate {
     private var game: GameSession?, gameT = 0.0, flashUntil = 0.0, recordSaved = false
     private let sfx = Sfx(), layer = GameLayer()
     let scores = ScoreStore()
+    let wallet = WalletStore()
+    /// Fin de partie : pièces ajoutées à la cagnotte, ou raison pour laquelle elles ne le sont pas.
+    @Published private(set) var walletNote: String?
     /// Partage avec les autres téléphones de la maison.
     weak var sync: HouseSync?
     private func pushSync() { Task { @MainActor [weak self] in await self?.sync?.run() } }
@@ -243,12 +248,20 @@ final class ARController: NSObject, ObservableObject, ARSessionDelegate {
             if best.map({ g.elapsed < $0 }) ?? true { newBest = g.elapsed; timeNote = "Nouveau record de la pièce : \(mmss(g.elapsed))" + (best.map { " (avant \(mmss($0)))" } ?? "") }
             else if let b = best { timeNote = "Pièce finie en \(mmss(g.elapsed)). Record à battre : \(mmss(b))." }
         }
+        // Cagnotte : l'appli vérifie que la partie a été jouée pour de vrai
+        let seen = run.time > 0 ? run.seen / run.time : 0, fast = run.time > 0 ? run.tooFast / run.time : 0
+        if let why = Wallet.check(duration: g.elapsed, green: run.trail.doneArea, tracked: seen, tooFast: fast) { walletNote = "Pas de pièces pour la cagnotte : \(why.lowercased())." }
+        else if g.coins > 0, let rec = lastGame {
+            wallet.change { $0.earn(who: player, coins: g.coins, room: room?.id ?? "", label: room?.name ?? "Nouvelle pièce", score: g.score, percent: summary?.percent ?? 0, duration: g.elapsed, id: rec.id ?? UUID().uuidString) }
+            walletNote = "+\(g.coins) pièces dans ta cagnotte (\(wallet.wallet.balance(player)) en tout)"
+        } else { walletNote = nil }
         game = nil; gameOn = false; discovering = false; help = nil; pointer = nil; layer.clear(); flash = nil
         finish(back: false)
     }
     private func saveRecord(_ roomId: String) {
         guard var r = lastGame, !recordSaved else { return }
         r.room = roomId; scores.add(r); lastGame = r; recordSaved = true
+        if let id = r.id, let name = room?.name { wallet.change { $0.attach(id, room: roomId, label: name) } }
     }
     func finish(back: Bool) {
         refreshGrid()
@@ -505,6 +518,18 @@ final class ARController: NSObject, ObservableObject, ARSessionDelegate {
         if name == "intro" { return }
         if name == "setup" { prepare(salon); return }
         if name == "tuto" { prepare(nil); showTuto = true; return }
+        if name == "cagnotte" || name == "boutique" {
+            player = "ANT"
+            if wallet.wallet.entries.isEmpty {
+                wallet.change { w in
+                    w.earn(who: "ANT", coins: 63, room: "d", label: "Salon", score: 12_480, percent: 100, duration: 300, id: UUID().uuidString)
+                    w.earn(who: "ANT", coins: 41, room: "d", label: "Couloir", score: 6_200, percent: 92, duration: 240, id: UUID().uuidString)
+                    w.earn(who: "ACH", coins: 28, room: "d", label: "Cuisine", score: 3_900, percent: 80, duration: 200, id: UUID().uuidString)
+                    _ = try? w.redeem(w.settings.rewards[0].id, who: "ANT")
+                }
+            }
+            demoSheet = name; return
+        }
         func pose(_ t: Double) -> Pose { let k = floor(t / 1.5), q = t / 1.5 - k, z = (Int(k) % 2 == 0 ? q : 1 - q) * 1.6; return Pose(right: V3(1, 0, 0), up: V3(0, 0, -1), back: V3(0, 1, 0), p: V3(0.22 * k, 1, -z)) }
         let im = SmallImage(w: 160, h: 120, px: (0..<(160 * 120 * 3)).map { n in let p = n / 3, x = p % 160, y = p / 160; return abs(x - 80) < 16 && abs(y - 60) < 6 ? 40 : UInt8(170 + (x * 7 + y * 13) % 20) })
         room = name == "save" ? nil : salon; roomDays = room?.dense() ?? []
@@ -531,7 +556,7 @@ final class ARController: NSObject, ObservableObject, ARSessionDelegate {
             report = run.report(back: true, origin: V3(0, 0, 0)).adding(extra); bigMap = plan(700, scale: true)
             mapReady = true
             if room != nil { saveNote = "Salon est enregistré. Choisis-le la prochaine fois pour continuer son plan." }
-            if name == "gameover" { lastGame = GameRecord(who: "ANT", room: "demo", score: 12_480, coins: 63, date: Date().timeIntervalSince1970, duration: 300, boss: true); lastRank = 1; timeNote = "Nouveau record de la pièce : 4:41 (avant 6:05)" }
+            if name == "gameover" { lastGame = GameRecord(who: "ANT", room: "demo", score: 12_480, coins: 63, date: Date().timeIntervalSince1970, duration: 300, boss: true); lastRank = 1; timeNote = "Nouveau record de la pièce : 4:41 (avant 6:05)"; walletNote = "+63 pièces dans ta cagnotte (167 en tout)" }
             stage = .report
         default: break
         }

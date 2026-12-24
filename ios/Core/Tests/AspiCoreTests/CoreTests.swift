@@ -280,4 +280,52 @@ final class GameTests: XCTestCase {
         XCTAssertEqual(m.refTime, 300); XCTAssertEqual(m.bestTime, 250)
         XCTAssertEqual(Set(m.days), [100, 101])
     }
+
+    /// SHA-256 maison : valeurs connues.
+    func testSHA256() {
+        let hex = { (s: String) in SHA256.digest(Array(s.utf8)).map { String(format: "%02x", $0) }.joined() }
+        XCTAssertEqual(hex(""), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
+        XCTAssertEqual(hex("abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+        XCTAssertEqual(hex(String(repeating: "a", count: 1000)), "41edece42d63e8d9bf515a9ba6932e1c20cbc9f5a5d134645adb5db1b9737ea3")
+    }
+    /// Cagnotte : validation des parties, demande de récompense, refus, solde.
+    func testWallet() throws {
+        var w = Wallet(); w.setValidate(true); w.setPin("1234")
+        XCTAssertTrue(w.checkPin("1234")); XCTAssertFalse(w.checkPin("0000"))
+        let g = w.earn(who: "ANT", coins: 60, room: "R", label: "Salon", score: 900, percent: 100, duration: 300)!
+        XCTAssertEqual(w.balance("ANT"), 0); XCTAssertEqual(w.waiting("ANT"), 60)            // en attente du parent
+        XCTAssertThrowsError(try w.ask(w.settings.rewards[0].id, who: "ANT"))
+        w.decide(g.id, ok: true); XCTAssertEqual(w.balance("ANT"), 60); XCTAssertEqual(w.waiting("ANT"), 0)
+        let r = try w.ask(w.settings.rewards[0].id, who: "ANT")                                   // 50 pièces réservées
+        XCTAssertEqual(w.balance("ANT"), 10)
+        XCTAssertThrowsError(try w.ask(w.settings.rewards[0].id, who: "ANT")) { XCTAssertEqual($0 as? Wallet.Refusal, .notEnough) }
+        w.decide(r.id, ok: false); XCTAssertEqual(w.balance("ANT"), 60)                          // refusée : pièces rendues
+        // Sans validation : crédité tout de suite, et ce qui attendait est crédité
+        _ = w.earn(who: "ACH", coins: 20, room: "R", label: "Salon", score: 300, percent: 40, duration: 120)
+        w.setValidate(false); XCTAssertEqual(w.balance("ACH"), 20)
+        _ = w.earn(who: "ACH", coins: 5, room: "R", label: "Salon", score: 50, percent: 10, duration: 60); XCTAssertEqual(w.balance("ACH"), 25)
+        XCTAssertEqual(w.players, ["ACH", "ANT"])
+    }
+    /// Deux téléphones : les opérations s'additionnent, la décision la plus récente l'emporte.
+    func testWalletMerge() {
+        var a = Wallet(); a.setValidate(true, now: 1); let g = a.earn(who: "ANT", coins: 30, room: "R", label: "Salon", score: 1, percent: 1, duration: 1)!
+        var b = Wallet(); XCTAssertTrue(b.merge(entries: a.entries, settings: a.settings)); XCTAssertEqual(b.waiting("ANT"), 30)
+        b.decide(g.id, ok: true); b.setPin("4321", now: 99)
+        XCTAssertTrue(a.merge(entries: b.entries, settings: b.settings))
+        XCTAssertEqual(a.balance("ANT"), 30); XCTAssertTrue(a.checkPin("4321"))
+        XCTAssertFalse(a.merge(entries: b.entries, settings: b.settings))
+    }
+
+    /// Sans parent : crédit immédiat, échange immédiat, et l'appli refuse les parties pas sérieuses.
+    func testWalletAuto() throws {
+        var w = Wallet(); XCTAssertFalse(w.settings.validateGames)
+        _ = w.earn(who: "ANT", coins: 70, room: "R", label: "Salon", score: 1, percent: 1, duration: 300); XCTAssertEqual(w.balance("ANT"), 70)
+        try w.redeem(w.settings.rewards[0].id, who: "ANT"); XCTAssertEqual(w.balance("ANT"), 20)
+        XCTAssertThrowsError(try w.redeem(w.settings.rewards[0].id, who: "ANT"))
+        XCTAssertNil(Wallet.check(duration: 300, green: 6.8, tracked: 0.87, tooFast: 0.1))
+        XCTAssertNotNil(Wallet.check(duration: 30, green: 2, tracked: 1, tooFast: 0))
+        XCTAssertNotNil(Wallet.check(duration: 300, green: 0.5, tracked: 1, tooFast: 0))
+        XCTAssertNotNil(Wallet.check(duration: 300, green: 5, tracked: 0.3, tooFast: 0))
+        XCTAssertNotNil(Wallet.check(duration: 300, green: 5, tracked: 0.9, tooFast: 0.6))
+    }
 }

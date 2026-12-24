@@ -27,6 +27,8 @@ final class HouseSync: ObservableObject {
     var joined: Bool { house != nil && key != nil }
 
     private let store: RoomStore, scores: ScoreStore
+    /// Cagnotte partagée (attachée par l'appli au démarrage).
+    var wallet: WalletStore?
     /// Appelé quand des pièces ou des scores sont arrivés d'un autre téléphone.
     var changed: () -> Void = {}
     private var state: State
@@ -150,6 +152,16 @@ final class HouseSync: ObservableObject {
                 : try await call("POST", "/v1/scores", json: ["scores": mineScores])
             state.sentScores.formUnion(mineScores.compactMap(\.id))
             if scores.merge(rep["scores"] ?? []) { got = true }
+            // Cagnotte : opérations et récompenses de la maison
+            if let ws = wallet {
+                struct Entries: Codable { let entries: [Wallet.Entry] }
+                struct Settings: Codable { let settings: Wallet.Settings? }
+                let le: Entries = try await call("POST", "/v1/ledger", json: Entries(entries: ws.wallet.entries))
+                let se: Settings = try await call("PUT", "/v1/settings", json: Settings(settings: ws.wallet.settings))
+                var changedWallet = false
+                ws.change { changedWallet = $0.merge(entries: le.entries, settings: se.settings) }
+                if changedWallet { got = true }
+            }
             saveState(); lastSync = Date()
             if got { changed() }
             if house != nil { await refreshHouse() }

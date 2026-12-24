@@ -83,3 +83,17 @@ test('identifiants de pièce dangereux refusés', async () => {
   assert.strictEqual((await call('GET', '/v1/rooms/..%2F..%2Fcodes/plan', a.body.key)).status, 404);
   assert.strictEqual((await call('PUT', '/v1/rooms/abc/plan', a.body.key, plan('abc', [], []))).status, 400);
 });
+
+test('cagnotte et réglages partagés, catalogue public', async () => {
+  const cat = await call('GET', '/v1/catalog'); assert.strictEqual(cat.status, 200); assert.strictEqual(cat.body.items.length, 8); assert.ok(cat.body.items.every((x) => x.url && x.group));
+  const a = await call('POST', '/v1/houses', null, { name: 'C', who: 'ant' }), k = a.body.key;
+  const e = { id: 'E1234567-x', kind: 'earn', who: 'ant', coins: 40, label: 'Salon', date: 1, status: 'pending', rev: 1, room: 'R', percent: 90 };
+  let r = await call('POST', '/v1/ledger', k, { entries: [e] }); assert.strictEqual(r.body.entries.length, 1);
+  r = await call('POST', '/v1/ledger', k, { entries: [{ ...e, status: 'ok', rev: 2 }] }); assert.strictEqual(r.body.entries[0].status, 'ok');
+  r = await call('POST', '/v1/ledger', k, { entries: [{ ...e, status: 'refused', rev: 1 }] }); assert.strictEqual(r.body.entries[0].status, 'ok');   // plus ancienne : ignorée
+  assert.strictEqual(r.body.entries[0].who, 'ANT');
+  const s1 = { rewards: [{ id: 'RW123456', name: '30 min', cost: 50 }], validateGames: true, pinSalt: 's', pinHash: 'h', updated: 10 };
+  r = await call('PUT', '/v1/settings', k, { settings: s1 }); assert.strictEqual(r.body.settings.updated, 10);
+  r = await call('PUT', '/v1/settings', k, { settings: { ...s1, validateGames: false, updated: 5 } }); assert.strictEqual(r.body.settings.validateGames, true);
+  r = await call('GET', '/v1/settings', k); assert.strictEqual(r.body.settings.rewards[0].cost, 50);
+});

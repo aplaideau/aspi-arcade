@@ -18,7 +18,7 @@ import SwiftUI
                 }
             }.preferredColorScheme(.dark).statusBarHidden()
             .onAppear {
-                ar.sync = sync; sync.changed = { [weak ar] in ar?.reloadShared() }
+                ar.sync = sync; sync.wallet = ar.wallet; sync.changed = { [weak ar] in ar?.reloadShared() }
                 ar.demoIfAsked(); Task { await sync.run() }
             }
             .onChange(of: phase) { p in if p == .active { Task { await sync.run() } } }
@@ -31,6 +31,8 @@ struct IntroView: View {
     @ObservedObject var ar: ARController
     @ObservedObject var sync: HouseSync
     @State private var showHouse = false
+    @State private var showWallet = false
+    @State private var showShop = false
     @State private var toDelete: RoomPlan?
     @State private var settings = false
     @State private var showScores = false
@@ -65,15 +67,24 @@ struct IntroView: View {
                 }
             }
             Button("NOUVELLE PIÈCE") { ar.prepare(nil) }.buttonStyle(ArcadeButton(kind: ar.rooms.isEmpty ? .main : .plain))
-            HStack(spacing: 30) {
-                Button("Maison") { showHouse = true }.font(.strong).foregroundStyle(Color.mint).frame(minHeight: 44)
-                Button("Scores") { showScores = true }.font(.strong).foregroundStyle(Color.gold).frame(minHeight: 44)
-                Button("Réglages") { settings = true }.font(.strong).foregroundStyle(Color.dim).frame(minHeight: 44)
+            VStack(spacing: 4) {
+                HStack(spacing: 26) {
+                    Button("Cagnotte · \(ar.wallet.wallet.balance(ar.player))") { showWallet = true }.font(.strong).foregroundStyle(Color.gold).frame(minHeight: 44)
+                    Button("Scores") { showScores = true }.font(.strong).foregroundStyle(Color.gold).frame(minHeight: 44)
+                }
+                HStack(spacing: 26) {
+                    Button("Maison") { showHouse = true }.font(.strong).foregroundStyle(Color.mint).frame(minHeight: 44)
+                    Button("Accessoires") { showShop = true }.font(.strong).foregroundStyle(Color.mint).frame(minHeight: 44)
+                    Button("Réglages") { settings = true }.font(.strong).foregroundStyle(Color.dim).frame(minHeight: 44)
+                }
             }
         }.foregroundStyle(Color.ink).padding(20)
         .sheet(isPresented: $settings) { SettingsView(ar: ar) }
         .sheet(isPresented: $showScores) { ScoresView(ar: ar) }
         .sheet(isPresented: $showHouse) { HouseView(sync: sync, who: ar.player) }
+        .sheet(isPresented: $showWallet) { CagnotteView(store: ar.wallet, me: ar.player) }
+        .onChange(of: ar.demoSheet) { d in guard let d else { return }; ar.demoSheet = nil; if d == "cagnotte" { showWallet = true } else { showShop = true } }
+        .sheet(isPresented: $showShop) { AccessoriesView(server: sync.server) }
         .confirmationDialog("Supprimer \(toDelete?.name ?? "") ?", isPresented: Binding(get: { toDelete != nil }, set: { if !$0 { toDelete = nil } }), titleVisibility: .visible) {
             Button(sync.joined ? "Supprimer pour toute la maison" : "Supprimer la pièce et son plan", role: .destructive) { if let p = toDelete { ar.delete(p) }; toDelete = nil }
         } message: { Text("Son plan et ses dates de passage seront effacés. Ça ne peut pas être annulé.") }
@@ -168,7 +179,7 @@ struct ReportView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 Text(ar.lastGame != nil ? "Fin de partie" : "Bilan").font(.pixel(21)).foregroundStyle(Color.gold)
-                if let g = ar.lastGame { GameOverView(record: g, best: ar.lastBest, rank: ar.lastRank, note: ar.timeNote) }
+                if let g = ar.lastGame { GameOverView(record: g, best: ar.lastBest, rank: ar.lastRank, note: ar.timeNote, cagnotte: ar.walletNote) }
                 if let m = ar.bigMap { Image(uiImage: m).resizable().interpolation(.none).aspectRatio(1, contentMode: .fit).clipShape(RoundedRectangle(cornerRadius: 12)).accessibilityLabel("Plan de la zone aspirée") }
                 Text("Vert : assez aspiré aujourd'hui. Jaune : pas assez de passages ou passé trop vite, à repasser. Gris : fait ces 7 derniers jours. Rouge : oublié ou à refaire. Point rouge : départ, point jaune : arrivée.").font(.text).foregroundStyle(Color.dim)
                 if ar.room == nil && ar.stage == .report {
@@ -224,6 +235,7 @@ struct SettingsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
             Text("Réglages").font(.pixel(21)).foregroundStyle(Color.gold)
+            ScrollView { VStack(alignment: .leading, spacing: 22) {
             VStack(alignment: .leading, spacing: 8) {
                 HStack { Text("Vitesse maximum").font(.strong); Spacer(); Text(f(ar.speedLimit, "m/s")).font(.strong).foregroundStyle(Color.gold) }
                 Slider(value: $ar.speedLimit, in: 0.2...1.2, step: 0.1).tint(Color.mint).accessibilityLabel("Vitesse maximum")
@@ -234,7 +246,8 @@ struct SettingsView: View {
                 Picker("Passages pour une zone verte", selection: $ar.needed) { ForEach(1...3, id: \.self) { Text("\($0)").tag($0) } }.pickerStyle(.segmented)
                 Text("Nombre de fois qu'il faut passer sur une zone pour qu'elle devienne verte. Rester un moment sur place compte aussi.").font(.text).foregroundStyle(Color.dim)
             }
-            Spacer()
+            RewardsEditor(store: ar.wallet)
+            } }
             Button("OK") { dismiss() }.buttonStyle(ArcadeButton(kind: .ok))
         }.foregroundStyle(Color.ink).padding(22).background(Color.base.ignoresSafeArea()).preferredColorScheme(.dark)
     }
