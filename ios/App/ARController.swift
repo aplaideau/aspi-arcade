@@ -552,11 +552,12 @@ final class ARController: NSObject, ObservableObject, ARSessionDelegate {
             }
             demoSheet = name; return
         }
-        func pose(_ t: Double) -> Pose { let k = floor(t / 1.5), q = t / 1.5 - k, z = (Int(k) % 2 == 0 ? q : 1 - q) * 1.6; return Pose(right: V3(1, 0, 0), up: V3(0, 0, -1), back: V3(0, 1, 0), p: V3(0.22 * k, 1, -z)) }
+        // Bandes côte à côte, chacune aller-retour (deux passages : elle devient verte)
+        func pose(_ t: Double) -> Pose { let k = floor(t / 3), q = (t - 3 * k) / 1.5, z = (q < 1 ? q : 2 - q) * 1.6; return Pose(right: V3(1, 0, 0), up: V3(0, 0, -1), back: V3(0, 1, 0), p: V3(-0.3 + 0.2 * k, 1, -z)) }
         let im = SmallImage(w: 160, h: 120, px: (0..<(160 * 120 * 3)).map { n in let p = n / 3, x = p % 160, y = p / 160; return abs(x - 80) < 16 && abs(y - 60) < 6 ? 40 : UInt8(170 + (x * 7 + y * 13) % 20) })
         room = name == "save" ? nil : salon; roomDays = room?.dense() ?? []
         floorY = 0; _ = run.calibrate(Pt(65, 60), Pt(95, 60), image: im, pose: pose(0), lens: lens, floorY: 0); run.speedLimit = speedLimit; run.start()
-        for n in 0..<360 { run.frame(now: Double(n) / 30, pose: pose(Double(n) / 30), lens: lens, floorY: 0, origin: V3(0, 0, 0), image: im, trouble: (150..<170).contains(n) ? "sol trop sombre ou trop uni" : nil) }
+        for n in 0..<720 { run.frame(now: Double(n) / 30, pose: pose(Double(n) / 30), lens: lens, floorY: 0, origin: V3(0, 0, 0), image: im, trouble: (300..<320).contains(n) ? "sol trop sombre ou trop uni" : nil) }
         refreshGrid(); map = plan(236, scale: false); clock = "0:12"; speed = (run.speed * 100).rounded() / 100; tooFast = name == "run"; widthText = "25 cm"; seen = true
         status = room != nil ? "\(summary?.percent ?? 0) % fait · " + m2(run.trail.area) : m2(run.trail.area)
         hint = "Pose l'aspirateur, puis touche un bout de l'embout à l'écran, et ensuite l'autre bout."
@@ -567,7 +568,7 @@ final class ARController: NSObject, ObservableObject, ARSessionDelegate {
         case "game":
             demoBackground = Self.demoImage("demo-jeu")
             gameOn = true; mult = 3; score = 8_420; comboFrac = 0.6; coinsWon = 27; bossProgress = 0.45; flash = "MONSTRE ASPIRÉ\n+600"; clock = "0:24"; tooFast = false
-            help = "Rends tout le grand cercle rouge vert ! · 45 %"; pointer = 1.2; pointerGold = false
+            help = "Rends tout le grand cercle rouge vert ! · 45 %"; pointer = nil
             status = "\(summary?.percent ?? 0) % fait · " + m2(run.trail.area); stage = .run
         case "discover":
             demoBackground = Self.demoImage("demo-decouverte")
