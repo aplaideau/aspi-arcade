@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0d12">
+<title>Aspi Arcade : comment ça marche, conseils et accessoires</title>
+<meta name="description" content="Aspi Arcade transforme l'aspirateur en jeu d'arcade : le téléphone fixé sur l'aspirateur trace au sol les zones aspirées. Guide, conseils et accessoires pour bien fixer le téléphone.">
+<link rel="icon" href="../icon-192.png">
+<link rel="apple-touch-icon" href="../icon-180.png">
+<style>
+@font-face{font-family:"Press Start 2P";src:url(../fonts/press-start-2p.woff2) format("woff2");font-display:swap}
+@font-face{font-family:"Chakra Petch";src:url(../fonts/chakra-petch-500.woff2) format("woff2");font-weight:500;font-display:swap}
+@font-face{font-family:"Chakra Petch";src:url(../fonts/chakra-petch-700.woff2) format("woff2");font-weight:700;font-display:swap}
+:root{--bg:#0b0d12;--panel:#171b24;--line:#2c3342;--ink:#f3f0e6;--dim:#a3abbb;--gold:#ffcf33;--red:#ff4058;--mint:#3df0b0;--pix:"Press Start 2P",monospace;--txt:"Chakra Petch",system-ui,sans-serif}
+*{box-sizing:border-box;margin:0}
+body{background:var(--bg);color:var(--ink);font:500 17px/1.55 var(--txt);-webkit-text-size-adjust:100%}
+a{color:var(--mint)}
+:focus-visible{outline:3px solid var(--mint);outline-offset:3px}
+.wrap{max-width:860px;margin:0 auto;padding:28px 20px 60px}
+header{padding:28px 0 18px;text-align:center}
+.logo{font:400 clamp(34px,9vw,58px)/1.12 var(--pix);color:var(--gold);text-shadow:0 4px 0 #a8590a,0 8px 0 #5c1f12}
+.logo span{color:var(--red);text-shadow:0 4px 0 #8c1430,0 8px 0 #470a1c}
+.lead{font-size:20px;max-width:620px;margin:22px auto 0;color:var(--ink)}
+nav{display:flex;flex-wrap:wrap;gap:8px 18px;justify-content:center;margin:22px 0 8px}
+nav a{font-weight:700;min-height:44px;display:inline-flex;align-items:center}
+h2{font:400 17px/1.5 var(--pix);color:var(--gold);margin:52px 0 16px}
+h3{font-weight:700;font-size:19px;margin:0 0 6px}
+p+p{margin-top:12px}
+.dim{color:var(--dim)}
+.shots{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:14px;margin-top:22px}
+.shots figure{background:var(--panel);border-radius:14px;padding:10px}
+.shots img{width:100%;height:auto;border-radius:8px;display:block}
+.shots figcaption{font-size:14px;color:var(--dim);margin-top:8px;text-align:center}
+ol.steps{list-style:none;padding:0;counter-reset:s;display:grid;gap:14px}
+ol.steps li{counter-increment:s;background:var(--panel);border-radius:14px;padding:16px 16px 16px 64px;position:relative}
+ol.steps li::before{content:counter(s);position:absolute;left:16px;top:16px;font:400 18px/1 var(--pix);color:var(--mint)}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px}
+.card{background:var(--panel);border-radius:14px;padding:18px;border:1px solid var(--line)}
+.card .tag{display:inline-block;font:400 10px/1 var(--pix);color:var(--bg);background:var(--mint);padding:6px 8px;border-radius:6px;margin-bottom:12px}
+.card ul{padding-left:20px;margin-top:8px}
+.card .buy{display:inline-flex;align-items:center;min-height:44px;margin-top:12px;padding:0 16px;border-radius:10px;background:var(--line);color:var(--dim);font-weight:700;text-decoration:none}
+.card .buy[href]{background:var(--mint);color:#04261a}
+.legend{display:flex;flex-wrap:wrap;gap:10px 22px;margin-top:12px}
+.legend span::before{content:"";display:inline-block;width:14px;height:14px;border-radius:3px;margin-right:8px;vertical-align:-2px;background:var(--c)}
+details{background:var(--panel);border-radius:12px;padding:0 16px;margin-top:10px}
+summary{cursor:pointer;font-weight:700;min-height:52px;display:flex;align-items:center}
+details p{padding-bottom:16px}
+.note{border-left:4px solid var(--gold);padding:12px 16px;background:var(--panel);border-radius:0 10px 10px 0;margin-top:16px}
+footer{margin-top:60px;padding-top:20px;border-top:1px solid var(--line);font-size:15px;color:var(--dim)}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <div class="logo">ASPI <span>ARCADE</span></div>
+  <p class="lead">Le téléphone se fixe sur l'aspirateur, la caméra filme le sol, et chaque passage de la brosse laisse une trace verte. Ramasser des pièces d'or, battre son record, chasser le monstre de poussière : passer l'aspirateur devient un jeu.</p>
+  <nav aria-label="Sommaire">
+    <a href="#principe">Le principe</a><a href="#jouer">Bien jouer</a><a href="#fixer">Fixer le téléphone</a><a href="#accessoires">Accessoires</a><a href="#questions">Questions</a><a href="../">Le jeu web</a>
+  </nav>
+</header>
+
+<main>
+<section id="principe" aria-labelledby="t-principe">
+  <h2 id="t-principe">Le principe</h2>
+  <p>Aspi Arcade est né d'une question simple à la maison : comment donner envie à un ado de passer l'aspirateur, sans casque de réalité virtuelle à plusieurs centaines d'euros ? La réponse tient dans un téléphone qu'on a déjà.</p>
+  <p>L'appli iPhone reconnaît le sol de la pièce grâce à la réalité augmentée, puis suit l'embout de l'aspirateur dans l'image. Là où la brosse est passée assez de fois, et pas trop vite, le sol devient vert à l'écran. Ce qui reste jaune est à repasser. La pièce est gardée en mémoire : la fois suivante, l'appli montre en rouge les zones oubliées depuis une semaine.</p>
+  <div class="legend" aria-label="Couleurs au sol">
+    <span style="--c:#3df0b0">Vert : assez aspiré</span>
+    <span style="--c:#ffcf33">Jaune : à repasser</span>
+    <span style="--c:#7d8597">Gris : fait ces derniers jours</span>
+    <span style="--c:#ff4058">Rouge : oublié</span>
+  </div>
+  <div class="shots">
+    <figure><img src="game.jpg" width="520" height="1130" alt="Partie en cours : score, multiplicateur x3 et message « monstre aspiré »" loading="lazy"><figcaption>Partie en cours</figcaption></figure>
+    <figure><img src="discover.jpg" width="520" height="1130" alt="Première partie dans une pièce, sans chrono, avec une flèche vers la pièce d'or la plus proche" loading="lazy"><figcaption>Découverte d'une pièce</figcaption></figure>
+    <figure><img src="gameover.jpg" width="520" height="1130" alt="Fin de partie : score, record de la pièce et plan des zones aspirées" loading="lazy"><figcaption>Fin de partie et plan</figcaption></figure>
+    <figure><img src="cagnotte.jpg" width="520" height="1130" alt="Cagnotte : pièces gagnées et récompenses à échanger" loading="lazy"><figcaption>Cagnotte et récompenses</figcaption></figure>
+  </div>
+</section>
+
+<section id="jouer" aria-labelledby="t-jouer">
+  <h2 id="t-jouer">Bien jouer</h2>
+  <ol class="steps">
+    <li><h3>Découvrir la pièce</h3>La première fois, pas de chrono : on aspire toute la pièce à son rythme, puis on touche « Pièce finie ». Ce temps devient le temps à battre.</li>
+    <li><h3>Ramasser les pièces d'or</h3>Elles apparaissent là où le sol n'est pas encore propre. Une pièce est gagnée quand le sol dessous devient vert : il faut y passer deux fois, ou rester un instant dessus.</li>
+    <li><h3>Tenir le combo</h3>Tant qu'on fait du vert sans s'arrêter, le multiplicateur grimpe jusqu'à x8. Trop vite ou à l'arrêt, il retombe. La bonne allure tourne autour d'un pas tranquille.</li>
+    <li><h3>Battre le boss</h3>À la fin, un grand cercle rouge apparaît : le rendre tout vert double le score. Le monstre de poussière, lui, s'enfuit si on ne nettoie pas son cercle à temps.</li>
+  </ol>
+  <p class="note">Le sol se suit mieux avec de la lumière : sur un tapis sombre ou le soir dans un couloir, allumer la pièce aide beaucoup la caméra à garder l'embout.</p>
+</section>
+
+<section id="fixer" aria-labelledby="t-fixer">
+  <h2 id="t-fixer">Fixer le téléphone</h2>
+  <p>Tenir le téléphone d'une main et l'aspirateur de l'autre, ça marche pour essayer, mais le suivi est bien meilleur avec un téléphone fixe : l'image ne tremble plus, et la trace colle au sol. Trois règles pour une bonne fixation :</p>
+  <ol class="steps">
+    <li><h3>Caméra vers la brosse</h3>L'embout entier doit être visible à l'écran, sans que le tube ou la main le cachent.</li>
+    <li><h3>Assez haut</h3>Entre 60 cm et 1 m du sol, la caméra voit à la fois l'embout et le sol autour.</li>
+    <li><h3>Rien qui bouge</h3>Un support qui tourne ou glisse fait perdre l'embout. Une sangle bien serrée ou une pince à cran vaut mieux qu'un élastique.</li>
+  </ol>
+</section>
+
+<section id="accessoires" aria-labelledby="t-acc">
+  <h2 id="t-acc">Accessoires conseillés</h2>
+  <p>Selon l'aspirateur, voici le type de support qui convient. Les liens d'achat arrivent bientôt.</p>
+  <div class="cards" style="margin-top:18px">
+    <article class="card"><span class="tag">BALAI</span><h3>Support sur le réservoir</h3><p>Pour les aspirateurs balais : une selle sanglée sur le réservoir, au-dessus du tube. Le téléphone est haut et ne gêne pas la prise en main.</p><ul><li>Rowenta, Dyson, Samsung, Philips, Bosch…</li><li>Sangle à cliquet ou velcro large</li></ul><a class="buy" aria-disabled="true">Bientôt disponible</a></article>
+    <article class="card"><span class="tag">UNIVERSEL</span><h3>Support de vélo à sangle</h3><p>Un support de téléphone pour guidon de vélo, à sangle en silicone, se fixe très bien sur le tube d'un aspirateur balai ou traîneau. Choisir un modèle qui pivote et se bloque.</p><ul><li>Tube de 20 à 35 mm</li><li>Pince réglable pour toutes les tailles de téléphone</li></ul><a class="buy" aria-disabled="true">Bientôt disponible</a></article>
+    <article class="card"><span class="tag">TRAÎNEAU</span><h3>Pince pour tube</h3><p>Sur un aspirateur traîneau, le téléphone se fixe sur le tube rigide, à mi-hauteur, caméra tournée vers la brosse.</p><ul><li>Tube de 30 à 38 mm</li><li>Préférer une pince à vis qui ne glisse pas</li></ul><a class="buy" aria-disabled="true">Bientôt disponible</a></article>
+    <article class="card"><span class="tag">FAIT MAISON</span><h3>Support imprimé en 3D</h3><p>Pour ceux qui ont une imprimante 3D : un support en trois pièces (selle, rotule crantée, pince universelle de 64 à 86 mm), imprimé en PETG sans supports.</p><ul><li>Vis M5 et écrou papillon</li><li>Fichiers bientôt disponibles</li></ul><a class="buy" aria-disabled="true">Bientôt disponible</a></article>
+  </div>
+  <p class="dim" style="margin-top:16px">Certains liens de cette page seront des liens partenaires : une petite commission peut être versée sur les achats, sans coût supplémentaire pour l'acheteur. Les noms de marques indiquent seulement la compatibilité.</p>
+</section>
+
+<section id="questions" aria-labelledby="t-q">
+  <h2 id="t-q">Questions</h2>
+  <details><summary>Quels téléphones fonctionnent ?</summary><p>Les iPhone à partir de l'iPhone 8, sous iOS 16 ou plus récent. Pas besoin de capteur LiDAR : la caméra suffit. Sur les iPhone les plus anciens, la reconnaissance du sol est un peu moins précise.</p></details>
+  <details><summary>Faut-il un aspirateur particulier ?</summary><p>Non. Balai, traîneau, avec ou sans fil : l'appli suit l'embout dans l'image, quelle que soit sa marque. On indique sa largeur une fois au début en touchant ses deux bouts à l'écran.</p></details>
+  <details><summary>Les images de la caméra sont-elles envoyées quelque part ?</summary><p>Non. Les images restent dans le téléphone. Si on partage ses pièces avec la famille, seuls le plan du sol, des points de repère de la pièce (pas de photos) et les scores sont synchronisés.</p></details>
+  <details><summary>Peut-on jouer à plusieurs ?</summary><p>Oui : avec la Maison, les frères et sœurs partagent les pièces, le plan aspiré et le classement. Ce que l'un a aspiré lundi se voit sur le téléphone de l'autre mardi.</p></details>
+  <details><summary>Où trouver l'appli ?</summary><p>L'appli iPhone est en test en famille et n'est pas encore sur l'App Store. En attendant, <a href="../">le jeu web</a> donne un aperçu du principe dans le navigateur.</p></details>
+</section>
+</main>
+
+<footer>
+  <p>Aspi Arcade, un projet familial né en Belgique. <a href="https://github.com/aplaideau/aspi-arcade">Le projet sur GitHub</a>.</p>
+</footer>
+</div>
+</body>
+</html>

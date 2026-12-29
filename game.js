@@ -132,7 +132,8 @@ function home() {
       S.pin ? btn('JOUER', setup, 'main') : btn('ESSAI 1 MIN', () => prepare({ practice: true }), 'main'),
       S.pin && wait > 0 && btn(wait > 1 ? `${wait} parties à faire valider` : '1 partie à faire valider', validate, 'ok'),
       h('div', { class: 'row' }, btn('Scores', scores), btn('Cagnotte', bank)),
-      S.pin && btn('Espace parent', async () => { if (await askPin("Pour ouvrir l'espace parent.")) parent(); })),
+      S.pin && btn('Espace parent', async () => { if (await askPin("Pour ouvrir l'espace parent.")) parent(); }),
+      h('a', { href: 'guide/', class: 'back', style: 'display:block;text-align:center;color:var(--mint)' }, 'Comment ça marche, conseils et accessoires')),
   );
 }
 
