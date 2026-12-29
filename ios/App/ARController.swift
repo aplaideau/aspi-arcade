@@ -58,6 +58,9 @@ final class ARController: NSObject, ObservableObject, ARSessionDelegate {
     @Published var showTuto = false
     /// Captures d'écran de démonstration : feuille à ouvrir sur l'accueil.
     @Published var demoSheet: String?
+    /// Captures d'écran de démonstration : ce que filmerait la caméra (le simulateur n'en a pas).
+    @Published var demoBackground: UIImage?
+    static func demoImage(_ name: String) -> UIImage? { Bundle.main.path(forResource: name, ofType: "jpg").flatMap { UIImage(contentsOfFile: $0) } }
     @Published private(set) var timeNote: String?
     private var newRef: Double?, newBest: Double?
     @Published var score = 0
@@ -508,12 +511,31 @@ final class ARController: NSObject, ObservableObject, ARSessionDelegate {
         #if targetEnvironment(simulator)
         let lens = Lens(fx: 120, fy: 120, cx: 80, cy: 60), name = CommandLine.arguments[i + 1]
         let began = Date(); defer { NSLog("DEMO %@ prête en %.1f s", name, Date().timeIntervalSince(began)) }
-        // Une pièce déjà aspirée deux fois : il y a 2 jours (gris) et il y a 9 jours (rouge)
+        // Un salon bien délimité (4 m x 3,6 m, canapé et armoire contre les murs), aspiré en bandes :
+        // la partie gauche il y a 9 jours (rouge, oubliée), le reste il y a 2 jours (gris)
         today = RoomPlan.day(Date())
+        typealias Box = (x0: Double, x1: Double, z0: Double, z1: Double)
+        func sweep(_ r: Box, holes: [Box], keep: (Double) -> Bool) -> Trail {
+            var t = Trail()
+            for x in stride(from: r.x0 + 0.12, through: r.x1 - 0.12, by: 0.22) where keep(x) {
+                // la bande s'arrête aux meubles
+                var cuts = [(r.z0, r.z1)]
+                for h in holes where x > h.x0 - 0.12 && x < h.x1 + 0.12 {
+                    cuts = cuts.flatMap { c -> [(Double, Double)] in
+                        let a = max(c.0, h.z0 - 0.04), b = min(c.1, h.z1 + 0.04)
+                        return a >= b ? [c] : [(c.0, a), (b, c.1)].filter { $0.1 - $0.0 > 0.1 }
+                    }
+                }
+                for c in cuts { for _ in 0..<2 { t.paint(from: V3(x, 0, c.1 - 0.12), to: V3(x, 0, c.0 + 0.12), dx: 1, dz: 0, width: 0.25) } }
+            }
+            return t
+        }
+        let salonBox: Box = (-1.6, 2.4, -3.0, 0.6), furniture: [Box] = [(1.5, 2.4, -3.0, -1.3), (-1.6, -1.0, -3.0, -2.45)]
         var salon = RoomPlan(id: "demo", name: "Salon", created: 0, startDir: 0)
-        var old = Trail(); old.paint(from: V3(-0.4, 0, -1.9), to: V3(-0.4, 0, 0.3), dx: 1, dz: 0, width: 0.6); salon.merge(old, day: today - 9)
-        var mid = Trail(); mid.paint(from: V3(0.9, 0, -1.9), to: V3(0.9, 0, 0.3), dx: 1, dz: 0, width: 0.9); salon.merge(mid, day: today - 2)
-        var kitchen = RoomPlan(id: "demo2", name: "Cuisine", created: 0, startDir: 0); kitchen.merge(old, day: today - 12)
+        salon.merge(sweep(salonBox, holes: furniture, keep: { $0 < -0.6 }), day: today - 9)
+        salon.merge(sweep(salonBox, holes: furniture, keep: { $0 >= -0.6 }), day: today - 2)
+        var kitchen = RoomPlan(id: "demo2", name: "Cuisine", created: 0, startDir: 0)
+        kitchen.merge(sweep((-1.2, 1.8, -2.4, 0.4), holes: [(-0.2, 0.8, -1.4, -0.6), (-1.2, 1.8, -2.4, -2.0)], keep: { _ in true }), day: today - 12)
         rooms = [kitchen, salon]
         if name == "intro" { return }
         if name == "setup" { prepare(salon); return }
@@ -543,10 +565,12 @@ final class ARController: NSObject, ObservableObject, ARSessionDelegate {
         case "aim": calibrated = true; controlsOnTop = true; status = "Sol repéré"; stage = .aim
         case "run": stage = .run
         case "game":
+            demoBackground = Self.demoImage("demo-jeu")
             gameOn = true; mult = 3; score = 8_420; comboFrac = 0.6; coinsWon = 27; bossProgress = 0.45; flash = "MONSTRE ASPIRÉ\n+600"; clock = "0:24"; tooFast = false
             help = "Rends tout le grand cercle rouge vert ! · 45 %"; pointer = 1.2; pointerGold = false
             status = "\(summary?.percent ?? 0) % fait · " + m2(run.trail.area); stage = .run
         case "discover":
+            demoBackground = Self.demoImage("demo-decouverte")
             gameOn = true; discovering = true; mult = 2; score = 1_260; comboFrac = 0.3; coinsWon = 9; clock = "3:12"; tooFast = false
             help = "Aspire sous une pièce d'or : elle est gagnée quand le sol devient vert"; pointer = -2.4; pointerGold = true
             status = m2(run.trail.area); stage = .run

@@ -96,6 +96,7 @@ struct RunView: View {
     var body: some View {
         ZStack {
             ARContainer(ar: ar).ignoresSafeArea()
+            if let bg = ar.demoBackground { Image(uiImage: bg).resizable().scaledToFill().ignoresSafeArea().accessibilityHidden(true) }
             VStack(spacing: 12) {
                 HStack(alignment: .top) {
                     VStack(alignment: .leading, spacing: 4) {
